@@ -1,10 +1,18 @@
-# PC2XB3
+# PC2XB3: World at War PC to Xbox 360 map converter
 
 Converts PC custom zombie maps for **Call of Duty: World at War** into Xbox 360 user maps that load through [CodXe](https://github.com/michaeloliverx/codxe).
 
 **This is a work in progress towards the first public beta.** Maps load and play, but expect bugs. The setup steps below have not yet been tested from a clean copy. See [Known limits](#known-limits).
 
 PC2XB3 rebuilds each map for the console. It does not patch an existing Xbox file. World geometry, models, animations, textures, sounds, effects, weapons and scripts are read from the PC map and written in the Xbox 360 format. Stock assets come from your own copy of the Xbox 360 game.
+
+## Status
+
+There is no packaged release yet. The code on `main` is the current converter, and 24 maps load and play with it in Xenia. Still to do before the first beta release:
+
+- Test the setup from a clean copy
+- Confirm the larger maps on a real console
+- Finish the remaining test maps
 
 ## What you need
 
@@ -19,12 +27,14 @@ Programs: Python 3.11+, Node.js 20+, .NET 8 SDK, Wine, Clang with `lld` and `llv
 ```bash
 sudo apt install python3-pip nodejs dotnet-sdk-8.0 wine clang lld llvm \
   libavformat-dev libavcodec-dev libswresample-dev libavutil-dev
-pip install -r requirements.txt
 ```
 
 ## Set up once
 
 ```bash
+git clone https://github.com/LxcyBear/PC2XB3-WaW-Converter.git
+cd PC2XB3-WaW-Converter
+pip install -r requirements.txt
 python3 pc2xb3.py setup \
   --pc    "/path/to/PC World at War" \
   --xbox  "/path/to/extracted Xbox 360 game" \
