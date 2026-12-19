@@ -1,0 +1,36 @@
+name: Problem with a map
+description: A map doesn't convert, doesn't load or plays wrong
+body:
+  - type: input
+    id: map
+    attributes:
+      label: Map name and download link
+    validations:
+      required: true
+  - type: dropdown
+    id: where
+    attributes:
+      label: Where does it happen?
+      options:
+        - During conversion
+        - On a real console
+        - In Xenia
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happens?
+      description: Include the exact error text. Photos help.
+    validations:
+      required: true
+  - type: textarea
+    id: report
+    attributes:
+      label: report.json
+      description: "From .cache/maps/<map>/<version>/. Don't attach game files or maps."
+      render: json
+  - type: input
+    id: version
+    attributes:
+      label: PC2XB3 and CodXe versions

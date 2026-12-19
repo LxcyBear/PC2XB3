@@ -1,0 +1,15 @@
+# Game data, converted maps and SDK binaries must never be committed.
+.cache/
+.deps/
+output/
+pc2xb3.json
+bin/
+obj/
+__pycache__/
+*.ff
+*.iwd
+*.iwi
+*.xma
+*.xex
+*.exe
+*.lib

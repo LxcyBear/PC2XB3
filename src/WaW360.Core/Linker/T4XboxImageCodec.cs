@@ -16,7 +16,7 @@ public sealed record T4XboxConvertedImage(
 
 /// <summary>
 /// Narrow Linker V1 Xbox image path proven against the Aztec load.ff golden reference.
-/// It intentionally supports only IWI v6 DXT5 load-screen input for the first hardware branch.
+/// Supports IWI v6 DXT1 and DXT5 load-screen input.
 /// The output is 1280x720 BC1/DXT1, 16-bit word swapped and Xenos 2D tiled.
 /// Unsupported formats fail closed; there is no image-shaped byte scanning fallback.
 /// </summary>
@@ -28,6 +28,7 @@ public static class T4XboxImageCodec
     public const uint XboxDxt1Format = 0x1A200152u;
 
     private const int IwiV6HeaderBytes = 28;
+    private const byte IwiDxt1Format = 0x0B;
     private const byte IwiDxt5Format = 0x0D;
 
     // Measured 56-byte Xbox D3D texture-object tails from the known-working Aztec load.ff.
@@ -46,8 +47,8 @@ public static class T4XboxImageCodec
             throw new InvalidDataException("IWI magic is not 'IWi'.");
         if (iwi[3] != 6)
             throw new InvalidDataException($"Linker V1 alpha 2 supports IWI v6 load screens only; source version is {iwi[3]}.");
-        if (iwi[4] != IwiDxt5Format)
-            throw new InvalidDataException($"Linker V1 alpha 2 supports DXT5 IWI load screens only; source format is 0x{iwi[4]:X2}.");
+        if (iwi[4] != IwiDxt1Format && iwi[4] != IwiDxt5Format)
+            throw new InvalidDataException($"Linker V1 alpha 2 supports DXT1 and DXT5 IWI load screens only; source format is 0x{iwi[4]:X2}.");
 
         var width = BinaryPrimitives.ReadUInt16LittleEndian(iwi.Slice(6, 2));
         var height = BinaryPrimitives.ReadUInt16LittleEndian(iwi.Slice(8, 2));
@@ -57,12 +58,14 @@ public static class T4XboxImageCodec
 
         var blockWidth = (width + 3) / 4;
         var blockHeight = (height + 3) / 4;
-        var expectedPayload = checked(blockWidth * blockHeight * 16);
+        var isBc3 = iwi[4] == IwiDxt5Format;
+        var bytesPerBlock = isBc3 ? 16 : 8;
+        var expectedPayload = checked(blockWidth * blockHeight * bytesPerBlock);
         if (iwi.Length - IwiV6HeaderBytes != expectedPayload)
             throw new InvalidDataException(
-                $"DXT5 IWI payload length mismatch: expected {expectedPayload:N0}, found {iwi.Length - IwiV6HeaderBytes:N0}.");
+                $"DXT IWI payload length mismatch: expected {expectedPayload:N0}, found {iwi.Length - IwiV6HeaderBytes:N0}.");
 
-        var sourceRgb = DecodeBc3Rgb(iwi.Slice(IwiV6HeaderBytes), width, height);
+        var sourceRgb = DecodeBlockRgb(iwi.Slice(IwiV6HeaderBytes), width, height, isBc3);
         var resized = ResizeRgbBilinear(sourceRgb, width, height, XboxLoadscreenWidth, XboxLoadscreenHeight);
         var linearBc1 = EncodeBc1(resized, XboxLoadscreenWidth, XboxLoadscreenHeight);
         var tiled = TileBc1ForXenos(linearBc1, XboxLoadscreenWidth, XboxLoadscreenHeight);
@@ -187,7 +190,7 @@ public static class T4XboxImageCodec
         return output;
     }
 
-    private static byte[] DecodeBc3Rgb(ReadOnlySpan<byte> bc3, int width, int height)
+    private static byte[] DecodeBlockRgb(ReadOnlySpan<byte> source, int width, int height, bool isBc3)
     {
         var output = new byte[checked(width * height * 3)];
         var blocksWide = (width + 3) / 4;
@@ -196,12 +199,13 @@ public static class T4XboxImageCodec
         for (var by = 0; by < blocksHigh; by++)
         for (var bx = 0; bx < blocksWide; bx++)
         {
-            var block = bc3.Slice((by * blocksWide + bx) * 16, 16);
-            var c0 = BinaryPrimitives.ReadUInt16LittleEndian(block.Slice(8, 2));
-            var c1 = BinaryPrimitives.ReadUInt16LittleEndian(block.Slice(10, 2));
-            var bits = BinaryPrimitives.ReadUInt32LittleEndian(block.Slice(12, 4));
+            var bytesPerBlock = isBc3 ? 16 : 8;
+            var block = source.Slice((by * blocksWide + bx) * bytesPerBlock + (isBc3 ? 8 : 0), 8);
+            var c0 = BinaryPrimitives.ReadUInt16LittleEndian(block.Slice(0, 2));
+            var c1 = BinaryPrimitives.ReadUInt16LittleEndian(block.Slice(2, 2));
+            var bits = BinaryPrimitives.ReadUInt32LittleEndian(block.Slice(4, 4));
             Span<Rgb24> palette = stackalloc Rgb24[4];
-            BuildBc1Palette(c0, c1, palette, forceFourColor: true);
+            BuildBc1Palette(c0, c1, palette, forceFourColor: isBc3);
 
             for (var py = 0; py < 4; py++)
             for (var px = 0; px < 4; px++)
@@ -341,7 +345,7 @@ public static class T4XboxImageCodec
         return output;
     }
 
-    private static int TiledOffset(int x, int y, int blockWidth, int texelPitch)
+    internal static int TiledOffset(int x, int y, int blockWidth, int texelPitch)
     {
         var alignedWidth = (blockWidth + 31) & ~31;
         var logBpp = (texelPitch >> 2) + ((texelPitch >> 1) >> (texelPitch >> 2));
