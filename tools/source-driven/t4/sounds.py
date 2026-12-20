@@ -3,7 +3,7 @@ import os, struct, subprocess, tempfile, zipfile
 from pathlib import Path
 from .graph import Asset, Ref, Span, require, sha
 from .writer import store
-from xma.streams import run_decoder, encode_batch
+from xma.streams import decode, game_pcm, encode_batch
 
 def stem(name):
     n=name.lower().replace('\\','/')
@@ -23,31 +23,28 @@ class Audio:
             with zipfile.ZipFile(p) as z:
                 for n in z.namelist():
                     if n.lower().startswith('sound/') and n.lower().endswith('.wav'): self.archives[n.lower()[6:-4]]=(p,n)
-        self.native=set(p.relative_to(xbox).as_posix().lower()[:-4] for p in xbox.rglob('*') if p.suffix.lower()=='.xma')
+        self.native=set(p.relative_to(xbox).as_posix().lower()[:-4].removeprefix('sounds/') for p in xbox.rglob('*') if p.suffix.lower()=='.xma')
         self.failed={}
+        self.encoders={n:(self.cache/n).is_file() for n in('encode1.exe','stream-encoder.exe')}      # built from the Xbox 360 SDK
     def pcm(self,wave,rate=None):
         i=wave.find(b'SNDS',12,2060)
         require(wave[:4]==b'RIFF','unrecognised wave')
         hz=struct.unpack_from('<I',wave,i+8 if i>0 else wave.index(b'fmt ')+12)[0]
         rate=rate or min(hz,48000)
         key=self.cache/(sha(wave)+f'-{rate}.pcm')
-        if not key.exists(): store(key,run_decoder(wave,(self.cache/'decode1').resolve(),self.cache,rate) if i>0 else self.plain(wave,rate))
+        if not key.exists(): store(key,game_pcm(wave,rate) if i>0 else self.plain(wave,rate))
         return key.read_bytes()
     def plain(self,wave,rate):
         '''Ordinary WAV, as dropped into a mod folder without the sound converter.'''
-        with tempfile.TemporaryDirectory(dir=self.cache) as d:
-            a,b=Path(d)/'in.wav',Path(d)/'out.pcm'; a.write_bytes(wave)
-            r=subprocess.run([self.cache/'decode1',a,b,str(rate)],capture_output=True,text=True,timeout=120)
-            require(r.returncode==0,'decoder: '+r.stderr[-90:])
-            _,_,ch,out,frames=r.stdout.split(); data=b.read_bytes()
-            require(int(out)==rate and ch in '12' and len(data)==int(frames)*int(ch)*2 and data,'decoded length')
-            return struct.pack('<4I',len(data),int(ch),rate,0)+data
+        _,ch,data=decode(wave,rate)
+        return struct.pack('<4I',len(data),ch,rate,0)+data
     def samples(self,waves):
         """waves: {name: wave bytes}. Result: {name: LoadedSound span}"""
         out={}; todo=[]
         for n,w in waves.items():
             key=self.cache/(sha(w)+'.xma1')
             if not key.exists():
+                if not self.encoders['encode1.exe']: self.failed[n]='no XMA encoder'; continue
                 try:
                     p=self.pcm(w); size,ch=struct.unpack_from('<2I',p); loop=size//(2*ch)//128*128
                     require(loop>=128,'sample shorter than one XMA subframe')
@@ -91,6 +88,7 @@ class Audio:
         """True if path exists on the disc or is now queued from a PC archive."""
         if path in self.native or path in self.streams: return True
         if path not in self.archives: return False
+        if not self.encoders['stream-encoder.exe']: self.failed[path]='no XMA encoder'; return False
         p,n=self.archives[path]
         with zipfile.ZipFile(p) as z: wave=z.read(n)
         try: self.streams[path]=self.pcm(wave,48000)

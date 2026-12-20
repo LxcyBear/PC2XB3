@@ -1,8 +1,18 @@
 # Changelog
 
-## 0.1.0-beta.1 (unreleased)
+## 0.1.0-beta.1
 
-First public beta, in preparation.
+First public beta, with a Windows package that needs nothing installed.
+
+- New, simple window, and a command line tool that converts one map or a whole folder
+- Fixed: maps used the lighting of a stock map instead of their own. Convert maps made with earlier code again
+- Fixed: streamed sounds were written to a folder where CodXe doesn't look. They are now in `sounds/`
+- Fixed: the preview picture now has the size that your version of CodXe expects
+- Fixed: volumes and distances that an author changed on stock sounds are kept
+- New: loading screens, as `<map>_load.ff` and `<map>_load.bik`
+- New: room echo that was copied unchanged from a stock map is removed
+- New: `map.json`, so that older CodXe versions show the map's title
+- Files that replace common ones are also in the main map file, for CodXe versions that don't apply `<map>_patch.ff`
 
 - Converts a complete PC map with its mod, patch, localized files and `.iwd` archives
 - Scripts in the `.iwd` archives take priority over the fast files, as on PC

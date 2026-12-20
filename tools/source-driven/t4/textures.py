@@ -7,6 +7,7 @@ from pathlib import Path
 from PIL import Image
 from .graph import Span, Ref, require, sha
 from .writer import store
+from .helpers import helper
 from t4_iwi import decode_iwi, ARGB, L8, DXT1, DXT3, DXT5, DXN
 
 def halve(linear,w,h,fmt):
@@ -37,9 +38,9 @@ class TextureSource:
                     if name.startswith('images/') and name.endswith('.iwi'):
                         self.index[Path(name).stem.lower()]=(p,name)
                         if p in own: self.mine.add(Path(name).stem.lower())
-        exe=Path(__file__).resolve().parents[1]/'TextureEncode/bin/Release/net8.0/TextureEncode.dll'
+        exe=helper('TextureEncode')
         self.version=sha(exe.read_bytes())
-        self.proc=subprocess.Popen(['dotnet',exe],stdin=subprocess.PIPE,stdout=subprocess.PIPE)
+        self.proc=subprocess.Popen([exe] if exe.suffix!='.dll' else ['dotnet',exe],stdin=subprocess.PIPE,stdout=subprocess.PIPE)
 
     def sibling(self,name):
         '''Closest real texture of the same role, for images the map author never shipped.'''

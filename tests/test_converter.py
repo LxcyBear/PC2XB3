@@ -1,5 +1,6 @@
 """Checks that need no game files. Run: python3 -m unittest discover tests"""
-import sys, tempfile, unittest
+import io, struct, sys, tempfile, unittest
+from types import SimpleNamespace
 from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT/'tools/source-driven'), str(ROOT/'tools/oat-xenon')]
@@ -42,11 +43,75 @@ class Listing(unittest.TestCase):
             listing(folder, 'example', 'Example', 'Mapped by Someone', 'Someone', version='1.2')
             self.assertIn(f' description "Mapped by Someone. Version 1.2. {CREDIT}"', (folder/'map.arena').read_text())
 
+    def test_preview_sizes(self):
+        with tempfile.TemporaryDirectory() as d:
+            picture = Path(d)/'p.png'; Image.new('RGB', (640, 480), 'red').save(picture)
+            for size in ((512, 512), (512, 256)):
+                folder = Path(d).resolve()/str(size[1])/'example'; folder.mkdir(parents=True)
+                listing(folder, 'example', 'Example', '', capture=picture, size=size)
+                with Image.open(folder/'preview.dds') as image: self.assertEqual(image.size, size)
+
     def test_title_from_mod_arena(self):
         with tempfile.TemporaryDirectory() as d:
             (Path(d)/'mod.arena').write_text('{\n\tmap "mak"\n\tlongname "MENU_LEVEL_MAK"\n}\n{\n\tmap\t"my_map"\n\tlongname\t"My Map"\n}\n')
             self.assertEqual(pc2xb3.arena_title(Path(d), 'my_map'), 'My Map')
             self.assertEqual(pc2xb3.arena_title(Path(d), 'mak'), 'mak')
+
+
+    def test_console_name_file(self):
+        import json
+        with tempfile.TemporaryDirectory() as d:
+            folder = Path(d).resolve()/'example'; folder.mkdir()
+            listing(folder, 'example', 'Example', 'Text')
+            self.assertEqual(json.loads((folder/'map.json').read_text())['name'], 'Example')
+
+
+class Folders(unittest.TestCase):
+    def test_maps_are_found_in_mod_folders(self):
+        with tempfile.TemporaryDirectory() as d:
+            for name in ('one/one.ff', 'one/mod.ff', 'one/one_load.ff', 'one/one_patch.ff', 'one/localized_one.ff', 'two/b.ff', 'two/a.ff'):
+                f = Path(d)/name; f.parent.mkdir(exist_ok=True); f.touch()
+            self.assertEqual([m.stem for m in pc2xb3.maps_in(Path(d))], ['one', 'a', 'b'])
+            self.assertEqual([m.stem for m in pc2xb3.maps_in(Path(d)/'one')], ['one'])
+
+
+class Maps(unittest.TestCase):
+    """build_map reads the zone index when it is loaded, so its rules are tested from a folder with an empty one."""
+    @classmethod
+    def setUpClass(cls):
+        import os
+        here = os.getcwd()
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d)/'.cache/zones').mkdir(parents=True); (Path(d)/'.cache/zones/index.json').write_text('{}')
+            os.chdir(d)
+            try: import build_map
+            finally: os.chdir(here)
+        cls.m = build_map
+
+    def test_every_map_keeps_its_own_lightmaps(self):
+        def image(name, size, xenon=False):
+            load = SimpleNamespace(data=struct.pack('<BB3HII', 1, 2, 8, 8, 1, 21, size))
+            return SimpleNamespace(name=name, external=False, zone=SimpleNamespace(xenon=xenon), header=SimpleNamespace(child=lambda at: load))
+        self.assertTrue(self.m.embedded(image('*lightmap0_primary', 256)))
+        self.assertTrue(self.m.embedded(image('$outdoor', 256)))
+        self.assertFalse(self.m.embedded(image('$identitynormalmap', 256)))
+        self.assertFalse(self.m.embedded(image('brick_c', 0)))
+
+    def test_only_copied_reverb_is_removed(self):
+        clean = lambda t: self.m.REVERB.sub(rb'//\g<0>', t)
+        copied = b'\tsetAmbientRoomReverb ("outside","stoneroom", 1, 0.65);\r\n'; own = b'\tsetAmbientRoomReverb ("outside","cave", 1, 0.3);\r\n'
+        self.assertEqual(clean(copied + own), b'//' + copied + own)
+
+
+class LoadingVideo(unittest.TestCase):
+    def test_both_frames_show_the_picture(self):
+        import av
+        from PIL import ImageChops, ImageStat
+        from bink import still
+        picture = Image.linear_gradient('L').resize((1280, 720)).convert('RGB'); picture.paste((200, 30, 60), (0, 0, 640, 360))
+        with av.open(io.BytesIO(still(picture))) as video: frames = [f.to_image() for f in video.decode(video=0)]
+        self.assertEqual([f.size for f in frames], [(1280, 720)]*2)
+        for f in frames: self.assertLess(max(ImageStat.Stat(ImageChops.difference(f, picture)).mean), 4)
 
 
 if __name__ == '__main__':

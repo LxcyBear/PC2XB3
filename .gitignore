@@ -13,3 +13,6 @@ __pycache__/
 *.xex
 *.exe
 *.lib
+build/
+dist/
+*.bik

@@ -26,8 +26,10 @@ def store(path, data):
         os.link(f.name, path)
     except FileExistsError:
         require(sha(path.read_bytes()) == sha(data), path)
+    except OSError:             # exFAT and FAT32 drives have no hard links
+        os.replace(f.name, path)
     finally:
-        Path(f.name).unlink()
+        Path(f.name).unlink(missing_ok=True)
 
 
 def fastfile(zone, level=6):

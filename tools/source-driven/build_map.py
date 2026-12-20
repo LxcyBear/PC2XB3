@@ -6,9 +6,9 @@ The map, its mod.ff and its _patch.ff supply the content. Stock assets come from
 user's own Xbox copy by exact identity, and anything that only exists on the PC is
 converted. Nothing is stubbed: whatever can't be resolved is listed in report.json.
 """
-import heapq, re, sys, json, zipfile, struct, subprocess, argparse, collections, time
+import heapq, os, re, sys, json, zipfile, struct, subprocess, argparse, collections, time
 from dataclasses import replace
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from t4.graph import Asset, Ref, Span, Zone, KINDS, require, sha
 from t4.writer import SHARED, Writer, fastfile, store
 from t4.textures import TextureSource
@@ -17,19 +17,22 @@ from t4.sounds import Audio, stem, name_hash, text
 from map_listing import listing
 from inventory import names
 
-ZONES=Path('.cache/zones'); INDEX=json.loads((ZONES/'index.json').read_text())
+ZONES=Path('.cache/zones'); INDEX={os.path.normcase(k):v for k,v in json.loads((ZONES/'index.json').read_text()).items()}
 K={n:i for i,n in enumerate(KINDS)}
 WORLD={12,13,14,15,17,18}
 SKIP={K['menulist'],K['menu'],K['font'],K['uimap'],K['snddriverglobals'],K['aitype'],K['mptype'],K['character'],K['xmodelalias'],K['packindex'],K['gameworld_mp']}
 GLOBAL=('common','code_post_gfx','patch')
 
 def load(path):
-    r=INDEX[str(path)]; h=r['zone']
+    r=INDEX[os.path.normcase(path)]; h=r['zone']
     return Zone(ZONES/(h+'.zone'),ZONES/(h+'.jsonl'),label=Path(path).stem)
 def indexed(path):
-    p=str(path.resolve()); require(p in INDEX and 'zone' in INDEX[p],('not indexed',p)); return p
+    p=os.path.normcase(path.resolve()); require(p in INDEX and 'zone' in INDEX[p],('not indexed',p)); return p
 
 def fname(s): return stem(s)
+def embedded(a):
+    """Is this an image that the map's compiler made, with its pixels in the fast file?"""
+    return (a.name[0]=='*' or a.name=='$outdoor') and not a.zone.xenon and not a.external and struct.unpack('<BB3HII',a.header.child(4).data[:16])[6]>0
 def digest(a):
     """Comparable content of an asset, ignoring platform encodings."""
     h=a.header; e='>' if a.zone.xenon else '<'; x=a.zone.xenon; k=KINDS[a.kind]
@@ -41,6 +44,10 @@ def digest(a):
     if k=='sound':
         out=[]
         for s in a.spans:
+            if s.typ=='snd_alias_t':      # volumes, distances and so on, which authors tune
+                d=bytearray(s.data)
+                for r in s.refs: d[r.at:r.at+4]=bytes(4)
+                rows=struct.unpack(f'{e}{len(d)//4}I',d); out.append(('p',repr([rows[i+6:i+46] for i in range(0,len(rows),46)])))
             if s.typ!='SoundFile': continue
             if s.data[0]==1: out.append(('l',fname(next(r.target.name for r in s.refs)).removeprefix(',')))
             else: out.append(('s',fname(s.string(8).decode('latin1')+'/'+s.string(12).decode('latin1'))))
@@ -76,9 +83,9 @@ class Build:
         # The PC game loads the language companions of common and of the map by itself. Authors use them
         # for extra models and weapons.
         auto=[p for p in (folder/'localized_common.ff',folder/f'localized_{self.name}.ff') if p.exists() and p not in args.extra]
-        for p in auto: require(str(p) in INDEX,(p,'not indexed'))
+        for p in auto: require(os.path.normcase(p) in INDEX,(p,'not indexed'))
         for p in (*auto,*args.extra,folder/'mod.ff',folder/(self.name+'_patch.ff')):
-            if str(p) in INDEX and str(p)!=str(src): self.sources.append(load(p))
+            if os.path.normcase(p) in INDEX and p!=src: self.sources.append(load(p))
         self.pccommon=[load(indexed(args.main.parent/'zone/english'/(n+'.ff'))) for n in ('common','code_post_gfx')]
         self.globals=[load(indexed(args.codxe_patch if n=='patch' else args.xbox/(n+'.ff'))) for n in GLOBAL]
         self.library=[]                  # (name set, path, zone loaded on demand)
@@ -131,7 +138,7 @@ class Build:
                 s=Path(k[1]).stem; self.rename[s]=s+'_map'
     def final(self,a):
         s=Path(a.name).stem
-        return str(Path(a.name).with_stem(self.rename[s])) if a.kind==33 and s in self.rename else a.name
+        return str(PurePosixPath(a.name).with_stem(self.rename[s])) if a.kind==33 and s in self.rename else a.name
     def native(self,k):
         a=self.g.get(k)
         if a: return a
@@ -177,8 +184,10 @@ class Build:
         self.modified.append((KINDS[k[0]],c.name,'converted'))
         return self.custom(c),'converted'
     def changed(self,c,n,k):
-        if k[0]==9: return self.tex.own(c.name)
+        # Lightmaps, reflection probes and the open sky map are inside the map file, and every map uses the same names for them.
+        if k[0]==9: return self.tex.own(c.name) or embedded(c)
         if k[0]==33 and k[1].startswith('maps/') and Path(k[1]).stem in self.rename: return True
+        if k[0]==33 and self.args.reverb=='auto' and REVERB.search(bytes(c.header.child(8).data)): return True
         if k[0]==25 and k in self.pcg and digest(self.pcg[k])==digest(c): return False
         if k[0] in (5,6,10,27,25,33,34):
             return digest(c)!=digest(n)
@@ -237,6 +246,9 @@ class Build:
             for rx,new in PLATFORM:
                 d,n=rx.subn(new,d)
                 if n: self.edits.append((c.name,new.decode('latin1','replace')[:40],n))
+            if self.args.reverb=='auto':
+                d,n=REVERB.subn(rb'//\g<0>',d)
+                if n: self.edits.append((c.name,'copied stock reverb removed',n))
             for old,new in self.rename.items():
                 d,n=re.subn(rb'(?i)(?<=[\\/])'+old.encode()+rb'\b(?=\s*(?:::|;))',new.encode(),d)
                 if n: self.edits.append((c.name,new,n))
@@ -458,6 +470,10 @@ PLATFORM=[
     # that thread after a pause; the console times out first.
     (re.compile(rb'if\s*\(\s*!\s*level\.zones\[\s*zkeys\[z\]\s*\]\.is_enabled\s*\)'),rb'if ( !level.zones[ zkeys[z] ].is_enabled || !isDefined( level.zones[ zkeys[z] ].spawners ) )'),
 ]
+# Most authors started from a copy of the Der Riese or Nacht ambience script, which puts one echoing stone room
+# around the whole map. The console always applies it. Reverb that the author changed is kept.
+REVERB=re.compile(rb'(?im)^[ \t]*setAmbientRoomReverb\s*\(\s*(?:"outside"\s*,\s*"stoneroom"\s*,\s*1\s*,\s*0?\.65|"int_small_room"\s*,\s*"stoneroom"\s*,\s*1\s*,\s*0?\.8'
+    rb'|"int_large_room"\s*,\s*"stonecorridor"\s*,\s*1\s*,\s*0?\.8|"(?:darkroom|zombies)"\s*,\s*"stoneroom"\s*,\s*1\s*,\s*1)\s*\)\s*;')
 def stub_shapes(zones):
     for z in zones:
         for a in z.assets:
@@ -466,11 +482,14 @@ def stub_shapes(zones):
                     if isinstance(r.target,Span) and r.target.typ=='XString' and bytes(r.target.data[r.delta:]).split(b'\0')[0].decode('latin1')==a.name:
                         STUBS[a.kind]=(a.header.size,r.at); break
 
+def step(text): print('> '+text,flush=True)
+
 def build(args):
-    b=Build(args); stub_shapes([b.lib(0),*b.globals])
+    step('Reading the map and the stock game files'); b=Build(args); stub_shapes([b.lib(0),*b.globals])
     name=b.name; enc=b.enc
     out=Path('.cache/maps')/name/args.version
     require(not out.exists(),out)
+    step('Converting models, materials, textures and sounds')
     roots=[]; seen={}; stubs={}; state={}; failed=collections.defaultdict(list); patch=[]
     def needed(a):
         """dependencies in load order"""
@@ -509,7 +528,9 @@ def build(args):
                 failed[f'{KINDS[t.kind]} needs {KINDS[d.kind]} {d.name}'].append(t.name); state[t]=False
                 b.choice[t.identity]=None
                 return False
-        (patch if b.why.get(t.identity)=='override' else roots).append(t)
+        # Replacements of common files go in both. Some CodXe versions don't apply <map>_patch.ff, others need it.
+        roots.append(t)
+        if b.why.get(t.identity)=='override': patch.append(t)
         return True
     # What the PC keeps in common but every retail Xbox zombie map carries itself.
     for a in b.lib(0).roots:
@@ -562,6 +583,7 @@ def build(args):
     for a in b.pc.assets:       # everything the world draws must exist before its bounds are built
         if a.kind==18:
             for d in needed(a): require(visit(d),('world needs',d,dict(failed),dict(b.missing)))
+    step('Converting the world')
     enc.stream(streamed)
     worlds=[]
     for kind in (14,15,17,18,12,13):
@@ -571,11 +593,12 @@ def build(args):
         require(visit(a),('world asset failed',a,dict(failed),dict(b.missing)))
     # Assets that failed after something else had already used them
     require(not [a for a in roots if state.get(a) is False],'failed asset kept')
+    replaced={a.identity for a in patch}; roots=[a for a in roots if a not in stubs.values() or a.identity not in replaced]
     keep=set(roots)
     order=[a for a in roots if a.kind not in WORLD]+[a for a in roots if a.kind in WORLD]
     scripts=enc.scripts
     # Grow the script table to its final size before writing it.
-    for a in order+patch:
+    for a in order:
         done=set()
         def walk(s):
             if s in done: return
@@ -598,6 +621,7 @@ def build(args):
                 k=(s.typ,sha(bytes(s.data)))
                 if k in once: total-=s.size
                 once.add(k)
+    step('Fitting the map into console memory')
     full=total; trimmed={}
     pool=[(-weight(a)*(1 if a.header.data[8 if a.zone.xenon else 11]==2 else 2),a.name,a) for a in order if a.kind==9 and not a.external and (a.zone.xenon or a.header in b.tex.made and a.header in enc.overrides)]
     heapq.heapify(pool)
@@ -617,7 +641,8 @@ def build(args):
         require(all(l[1]==l[2] for l in o.limits),o.limits)
         obs.unlink()
         return len(data),w.peak
-    count=b.audio.write_streams(out/name)
+    step('Writing the Xbox 360 files')
+    count=b.audio.write_streams(out/name/'sounds')     # CodXe looks for them there
     info=emit(order,out/name/(name+'.ff'),scripts)
     pinfo=emit(patch,out/name/(name+'_patch.ff'),[]) if patch else None
     listing(out/name,name,args.title,args.description,args.author)
@@ -646,6 +671,7 @@ if __name__=='__main__':
     p.add_argument('--xbox',type=Path,required=True,help='extracted Xbox 360 game')
     p.add_argument('--codxe-patch',type=Path,required=True,help='_codxe/zone/patch.ff')
     p.add_argument('--extra',type=Path,nargs='*',default=[]); p.add_argument('--level',type=int,default=2); p.add_argument('--debug',action='store_true')
+    p.add_argument('--reverb',choices=('auto','keep'),default='auto',help='auto removes reverb copied unchanged from a stock map')
     p.add_argument('--budget',type=int,default=178,help='largest map size in MB. 181 ran on a real console, 240 did not; Xenia accepts both')
     r=build(p.parse_args())
     print(json.dumps({k:(v if k not in('missing','failed','modified','patchFiles') else {a:len(c) for a,c in v.items()} if isinstance(v,dict) else len(v)) for k,v in r.items() if k!='sources'})[:2600])

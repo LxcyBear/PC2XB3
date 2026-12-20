@@ -21,3 +21,19 @@ jobs:
       - run: python -m unittest discover tests
       - run: dotnet build -c Release tools/source-driven/TextureEncode
       - run: dotnet build -c Release tools/source-driven/AnimEncode
+  package:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+      - run: pip install -r requirements.txt pyinstaller
+      - run: python release/build.py
+      - run: dist/PC2XB3/pc2xb3-cli.exe --version

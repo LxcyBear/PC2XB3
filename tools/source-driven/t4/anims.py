@@ -3,12 +3,13 @@ import struct, subprocess
 from dataclasses import replace
 from pathlib import Path
 from .graph import Ref, Span, require
+from .helpers import helper
 
 ARRAYS=(('std::uint8_t',56,4,1,1),('std::int16_t',60,6,2,2),('int',64,8,4,4),('std::int16_t',68,-36,2,2),('std::uint8_t',72,10,1,1),('int',76,12,4,4))
 class Anims:
     def __init__(self):
-        exe=Path(__file__).resolve().parents[1]/'AnimEncode/bin/Release/net8.0/AnimEncode.dll'
-        self.proc=subprocess.Popen(['dotnet',exe],stdin=subprocess.PIPE,stdout=subprocess.PIPE)
+        exe=helper('AnimEncode')
+        self.proc=subprocess.Popen([exe] if exe.suffix!='.dll' else ['dotnet',exe],stdin=subprocess.PIPE,stdout=subprocess.PIPE)
     def close(self):
         self.proc.stdin.write(bytes(4)); self.proc.stdin.close(); require(self.proc.wait()==0,'animation encoder')
     def flatten(self,root):

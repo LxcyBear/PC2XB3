@@ -6,6 +6,7 @@ big-endian cumulative seek entry. The seek table ends with the first page, as in
 from __future__ import annotations
 
 import hashlib
+import io
 import os
 from pathlib import Path
 import struct
@@ -22,27 +23,43 @@ def digest(data):
     return hashlib.sha256(data).hexdigest()
 
 
-def run_decoder(wave, decoder, directory, rate):
+def decode(wave, rate):
+    """PCM, MS ADPCM or XWMA file contents -> (source Hz, channels, interleaved 16-bit samples at `rate`)."""
+    import av
+    out = bytearray()
+    try:
+        with av.open(io.BytesIO(wave)) as source:
+            stream = source.streams.audio[0]
+            context = stream.codec_context
+            hz, channels = context.sample_rate, context.channels
+            require(channels in (1, 2) and hz, "unsupported sound format")
+            resampler = av.AudioResampler(format="s16", layout=context.layout, rate=rate)
+            def take(frames):
+                for f in frames:
+                    out.extend(bytes(f.planes[0])[:f.samples * channels * 2])
+            for frame in source.decode(stream):
+                take(resampler.resample(frame))
+            take(resampler.resample(None))
+    except (av.FFmpegError, IndexError) as e:
+        raise ValueError(f"decoder: {e}") from None
+    require(out, "decoder: no samples")
+    return hz, channels, bytes(out)
+
+
+def game_pcm(wave, rate):
+    """A sound made by the PC tools. Its header states the exact length."""
     offset = wave.find(b"SNDS", 12, 2060)
     require(wave[:4] == b"RIFF" and wave[8:12] in (b"WAVE", b"XWMA") and offset >= 12,
             "Missing PC sound metadata")
     source_hz, channels, samples = struct.unpack_from("<3I", wave, offset + 8)
     require(channels in (1, 2) and samples and 8000 <= source_hz <= 64000, "Invalid PC format")
-    with tempfile.TemporaryDirectory(dir=directory) as name:
-        src, dest = Path(name) / "in.wav", Path(name) / "result.pcm"
-        src.write_bytes(wave)
-        status = subprocess.run([str(decoder), str(src), str(dest), str(rate)], check=True,
-                                timeout=120, capture_output=True, text=True)
-        _, hz, count, out_rate, frames = status.stdout.split()
-        require(not status.stderr and (int(hz), int(count), int(out_rate)) == (source_hz, channels, rate),
-                f"Unexpected FFmpeg output {status.stderr[:200]}")
-        pcm = dest.read_bytes()
-        expected = (samples * rate + source_hz // 2) // source_hz
-        require(len(pcm) == int(frames) * channels * 2 and abs(int(frames)-expected) <= 12288,
-                "Unexpected decoded length")
-        pcm = pcm[:expected * channels * 2]
-        require(len(pcm) > 0 and len(pcm) <= 256 << 20, "Unsupported stream length")
-        return struct.pack("<4I", len(pcm), channels, rate, 0) + pcm
+    hz, count, pcm = decode(wave, rate)
+    require((hz, count) == (source_hz, channels), "Sound header does not match its data")
+    expected = (samples * rate + source_hz // 2) // source_hz
+    require(abs(len(pcm) // (2 * channels) - expected) <= 12288, "Unexpected decoded length")
+    pcm = pcm[:expected * channels * 2]
+    require(0 < len(pcm) <= 256 << 20, "Unsupported stream length")
+    return struct.pack("<4I", len(pcm), channels, rate, 0) + pcm
 
 
 def encode_batch(inputs, encoder, cache, put):
