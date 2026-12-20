@@ -77,7 +77,7 @@ class App(tk.Tk):
         self.protocol('WM_DELETE_WINDOW', self.close)
         self.load(); self.refresh(); self.after(100, self.poll)
         number, _, beta = pc2xb3.VERSION.partition('-beta.')
-        self.print(f'PC2XB3 BETA V{number}.{beta}' if beta else f'PC2XB3 V{number}'); self.print('World at War PC custom zombie maps to Xbox 360, by Lxcy')
+        self.print(f'PC2XB3 BETA V{number}.{beta}' if beta else f'PC2XB3 V{number}'); self.print('by Lxcy')
         self.after(200, self.check); self.after(400, self.look_for_update)
 
     # ---- state
