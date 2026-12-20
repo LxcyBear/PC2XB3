@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.0-beta.2
+
+- Tested with the CoD Xe beta (r431): maps load, and the `.bik` loading screens play
+- Finds `patch.ff` in the beta's new folder layout, and explains where maps go in each version
+
 ## 0.1.0-beta.1
 
 First public beta, with a Windows package that needs nothing installed.

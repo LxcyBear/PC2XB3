@@ -11,7 +11,7 @@ You supply your own copy of both games. Originals are only read, never changed.
 import argparse, hashlib, json, os, runpy, shutil, subprocess, sys, zipfile
 from pathlib import Path
 
-VERSION = '0.1.0-beta.1'
+VERSION = '0.1.0-beta.2'
 FROZEN = getattr(sys, 'frozen', False)      # the packaged Windows release
 ROOT = Path(sys.executable if FROZEN else __file__).resolve().parent
 TOOLS = ROOT/'tools/source-driven'
@@ -119,7 +119,9 @@ def find_sdk():
 
 
 def find_patch(xbox):
-    return next((p for p in (xbox/'_codxe/zone/patch.ff', xbox/'patch.ff') if p.is_file()), None)
+    """CodXe's patch.ff: in the game folder (r351), or in _codxe/games/t4 of the drive that holds it (r431)."""
+    places = [d/'_codxe/games/t4/zone/patch.ff' for d in (xbox, *xbox.parents)] + [xbox/'_codxe/zone/patch.ff', xbox/'patch.ff']
+    return next((p for p in places if p.is_file()), None)
 
 
 def setup(args):
@@ -236,7 +238,7 @@ def convert_one(args, source):
     elif image: print('  warning: there is no patch_ui.ff beside CodXe\'s patch.ff, so the preview is made for the newest CodXe')
     script(TOOLS/'export.py', work/name, out, *(['--patch-ui', menu] if menu.is_file() else []), '--title', title, '--author', args.author, '--version', args.map_version,
         '--description', args.description, *(['--image', image] if image else []), *(['--crop', args.crop] if args.crop else []))
-    print(f'{report["budget"]["after"]} MB of console memory. Copy the folder to _codxe/usermaps')
+    print(f'{report["budget"]["after"]} MB of console memory. Copy the folder into CodXe\'s usermaps folder')
 
 
 p = argparse.ArgumentParser(prog='pc2xb3-cli' if FROZEN else 'pc2xb3.py', description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -245,7 +247,7 @@ sub = p.add_subparsers(required=True)
 s = sub.add_parser('setup', help='build the helpers and read the stock game files'); s.set_defaults(go=setup)
 s.add_argument('--pc', type=Path, required=True, help='PC game folder with main/ and zone/')
 s.add_argument('--xbox', type=Path, required=True, help='extracted Xbox 360 game folder with the .ff files and sounds')
-s.add_argument('--codxe-patch', type=Path, help='_codxe/zone/patch.ff from your CodXe version. Found by itself inside the Xbox game folder')
+s.add_argument('--codxe-patch', type=Path, help='patch.ff from the zone folder of your CodXe version. Found by itself when CodXe is with the game')
 s.add_argument('--sdk', type=Path, help="Xbox 360 SDK folder, for the map authors' own sounds. Found by itself when installed")
 sub.add_parser('check', help='check that everything is in place').set_defaults(go=check)
 l = sub.add_parser('list', help='list the maps in a folder'); l.set_defaults(go=list_maps); l.add_argument('folder', type=Path)

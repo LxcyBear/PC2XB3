@@ -9,7 +9,7 @@ ROOT = pc2xb3.ROOT
 CLI = [str(ROOT/'pc2xb3-cli.exe')] if pc2xb3.FROZEN else [sys.executable, '-u', str(ROOT/'pc2xb3.py')]
 FOLDERS = (('pc', 'PC World at War', 'The folder with CoDWaW.exe, main and zone'),
            ('xbox', 'Xbox 360 World at War', 'The extracted game: default.xex, common.ff and so on'),
-           ('codxe_patch', 'CodXe patch.ff', 'In _codxe/zone. Found by itself if CodXe is in the Xbox game folder'),
+           ('codxe_patch', 'CodXe patch.ff', 'In the zone folder of the CodXe version that you play with, beside usermaps'),
            ('sdk', 'Xbox 360 SDK (optional)', "Needed for the map authors' own sounds"))
 
 
@@ -115,7 +115,7 @@ class App(tk.Tk):
             if self.stopped or not todo:
                 if done:
                     good = sum(self.list.set(i, 'state') == 'Done' for i in self.maps)
-                    self.say(f'{good} of {len(self.maps)} maps are done. Copy their folders to _codxe/usermaps')
+                    self.say(f'{good} of {len(self.maps)} maps are done. Copy their folders into CodXe\'s usermaps folder')
                 return
             item = todo.pop(0); self.list.set(item, 'state', 'Converting'); self.list.see(item)
             self.start(['convert', str(self.maps[item])], lambda good: following(good, item), item)

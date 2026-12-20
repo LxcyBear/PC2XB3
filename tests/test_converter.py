@@ -75,6 +75,16 @@ class Folders(unittest.TestCase):
             self.assertEqual([m.stem for m in pc2xb3.maps_in(Path(d)/'one')], ['one'])
 
 
+class CodXe(unittest.TestCase):
+    def test_patch_is_found_in_old_and_new_layouts(self):
+        for place in ('game/_codxe/zone', '_codxe/games/t4/zone'):
+            with tempfile.TemporaryDirectory() as d:
+                d = Path(d).resolve(); (d/'game').mkdir(); patch = d/place/'patch.ff'
+                self.assertIsNone(pc2xb3.find_patch(d/'game'))
+                patch.parent.mkdir(parents=True); patch.touch()
+                self.assertEqual(pc2xb3.find_patch(d/'game'), patch)
+
+
 class Maps(unittest.TestCase):
     """build_map reads the zone index when it is loaded, so its rules are tested from a folder with an empty one."""
     @classmethod
