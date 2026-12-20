@@ -630,7 +630,8 @@ def build(args):
         if e is None: continue
         enc.overrides[a.header]=e; new=weight(a); total-=old-new; trimmed[n]=trimmed.get(n,0)+1
         heapq.heappush(pool,(-new*(1 if a.header.data[8 if a.zone.xenon else 11]==2 else 2),n,a))
-    if total>args.budget<<20: failed['over the memory budget'].append(f'{total>>20} MB')
+    # 181 MB ran on a real console and 240 MB ran out of memory. In between it may work, so it is only a warning.
+    if total>=240<<20 and not args.allow_too_large: failed['too large for a real console'].append(f'{total>>20} MB')
     def emit(items,path,table):
         w=Writer(enc.encode,resolve); data=w.finish(items,table)
         store(path,fastfile(data,args.level))
@@ -672,6 +673,7 @@ if __name__=='__main__':
     p.add_argument('--codxe-patch',type=Path,required=True,help='_codxe/zone/patch.ff')
     p.add_argument('--extra',type=Path,nargs='*',default=[]); p.add_argument('--level',type=int,default=2); p.add_argument('--debug',action='store_true')
     p.add_argument('--reverb',choices=('auto','keep'),default='auto',help='auto removes reverb copied unchanged from a stock map')
+    p.add_argument('--allow-too-large',action='store_true',help='write maps of 240 MB and more, which run out of memory on a real console')
     p.add_argument('--budget',type=int,default=178,help='largest map size in MB. 181 ran on a real console, 240 did not; Xenia accepts both')
     r=build(p.parse_args())
     print(json.dumps({k:(v if k not in('missing','failed','modified','patchFiles') else {a:len(c) for a,c in v.items()} if isinstance(v,dict) else len(v)) for k,v in r.items() if k!='sources'})[:2600])

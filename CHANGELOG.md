@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.1.0-beta.3
+
+- The window has a console. At startup it shows the version and checks everything needed to convert maps
+- `check` on the command line shows the same list, with what is missing
+- Each map shows whether it fits on a real console: a green check mark, a yellow warning or a red X. Point at the icon for the reason
+- Maps with a red X are skipped unless you tick **Convert Incompatible Maps Anyways**, or use `--allow-too-large`
+- **Set up** is now **Configure Tool**, with a status beside it. **Open finished maps** is now **Open Converted Folder**
+- Maps of 182 to 239 MB are converted with a warning instead of stopping
+- PC2XB3 updates itself when a new version is released. `pc2xb3-cli update` does it from the command line
+- A Linux package
+
 ## 0.1.0-beta.2
 
 - Tested with the CoD Xe beta (r431): maps load, and the `.bik` loading screens play

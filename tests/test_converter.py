@@ -75,6 +75,27 @@ class Folders(unittest.TestCase):
             self.assertEqual([m.stem for m in pc2xb3.maps_in(Path(d)/'one')], ['one'])
 
 
+class Prerequisites(unittest.TestCase):
+    def test_missing_files_are_named(self):
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d); (d/'pc/zone/english').mkdir(parents=True); (d/'pc/main').mkdir(); (d/'pc/main/iw_00.iwd').touch()
+            (d/'pc/zone/english/common.ff').touch()
+            state = {n: (s, t) for n, s, t in pc2xb3.prerequisites({'pc': d/'pc'})}
+            self.assertEqual(state['PC World at War'], ('MISSING', 'not found: code_post_gfx.ff'))
+            self.assertEqual(state['Xbox 360 World at War'], ('MISSING', 'folder not chosen'))
+            (d/'pc/zone/english/code_post_gfx.ff').touch()
+            self.assertEqual({n: s for n, s, _ in pc2xb3.prerequisites({'pc': d/'pc'})}['PC World at War'], 'OK')
+
+
+class Sizes(unittest.TestCase):
+    def test_ratings(self):
+        with tempfile.TemporaryDirectory() as d:
+            for mb, rating in ((100, 'OK'), (170, 'WARNING'), (400, 'TOO LARGE')):
+                f = Path(d)/f'map{mb}.ff'; f.write_bytes(b'IWffu100' + bytes(4) + __import__('zlib').compress(struct.pack('<I', mb << 20) + bytes(100)))
+                self.assertAlmostEqual(pc2xb3.unpacked(f), mb)
+                self.assertEqual(pc2xb3.size_rating(f)[0], rating, mb)
+
+
 class CodXe(unittest.TestCase):
     def test_patch_is_found_in_old_and_new_layouts(self):
         for place in ('game/_codxe/zone', '_codxe/games/t4/zone'):

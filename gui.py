@@ -1,25 +1,43 @@
 #!/usr/bin/env python3
 """The PC2XB3 window. It runs the command line tool, so both do exactly the same."""
-import json, os, queue, subprocess, sys, threading, tkinter as tk
+import base64, io, json, os, queue, subprocess, sys, threading, tkinter as tk
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
-import pc2xb3
+from PIL import Image, ImageDraw
+import pc2xb3, updater
 
 ROOT = pc2xb3.ROOT
-CLI = [str(ROOT/'pc2xb3-cli.exe')] if pc2xb3.FROZEN else [sys.executable, '-u', str(ROOT/'pc2xb3.py')]
+CLI = [str(ROOT/('pc2xb3-cli' + pc2xb3.EXE))] if pc2xb3.FROZEN else [sys.executable, '-u', str(ROOT/'pc2xb3.py')]
 FOLDERS = (('pc', 'PC World at War', 'The folder with CoDWaW.exe, main and zone'),
            ('xbox', 'Xbox 360 World at War', 'The extracted game: default.xex, common.ff and so on'),
            ('codxe_patch', 'CodXe patch.ff', 'In the zone folder of the CodXe version that you play with, beside usermaps'),
            ('sdk', 'Xbox 360 SDK (optional)', "Needed for the map authors' own sounds"))
 
 
+def icon(kind):
+    """A green check mark, a yellow warning sign or a red X."""
+    k = 8; im = Image.new('RGBA', (16*k, 16*k)); d = ImageDraw.Draw(im)
+    def line(*xy, fill='white', width=2):
+        d.line([v*k for v in xy], fill=fill, width=int(width*k), joint='curve')
+        for x, y in (xy[:2], xy[-2:]): d.ellipse([(x-width/2)*k, (y-width/2)*k, (x+width/2)*k, (y+width/2)*k], fill=fill)
+    if kind == 'WARNING':
+        d.polygon([v*k for v in (8, 1, 15.5, 15, .5, 15)], fill='#f2b200'); line(8, 6, 8, 10, fill='#222222', width=1.8); line(8, 12.8, 8, 12.8, fill='#222222')
+    else:
+        d.ellipse([k//2, k//2, 15.5*k, 15.5*k], fill='#2e9e3f' if kind == 'OK' else '#d32f2f')
+        if kind == 'OK': line(4.5, 8.3, 7, 10.8, 11.5, 5.6)
+        else: line(5.2, 5.2, 10.8, 10.8); line(10.8, 5.2, 5.2, 10.8)
+    out = io.BytesIO(); im.resize((16, 16), Image.LANCZOS).save(out, 'PNG')
+    return tk.PhotoImage(data=base64.b64encode(out.getvalue()))
+
+
 class App(tk.Tk):
     def __init__(self):
         super().__init__()
-        self.title('PC2XB3 ' + pc2xb3.VERSION); self.geometry('760x600'); self.minsize(640, 480)
-        self.lines = queue.Queue(); self.process = None; self.maps = {}; self.stopped = False
+        self.title('PC2XB3 ' + pc2xb3.VERSION); self.geometry('820x720'); self.minsize(680, 600)
+        self.lines = queue.Queue(); self.process = None; self.maps = {}; self.stopped = False; self.updating = False
+        self.sizes = {}; self.tip = self.tipped = None; self.icons = {k: icon(k) for k in ('OK', 'WARNING', 'TOO LARGE')}
         pad = dict(padx=12, pady=6)
-        self.setup = ttk.LabelFrame(self, text=' 1. Your games (once) '); self.setup.pack(fill='x', **pad)
+        self.setup = ttk.LabelFrame(self, text=' Prerequisite Setup '); self.setup.pack(fill='x', **pad)
         self.paths = {}
         for row, (key, label, hint) in enumerate(FOLDERS):
             ttk.Label(self.setup, text=label).grid(row=row, column=0, sticky='w', padx=8, pady=3)
@@ -28,19 +46,29 @@ class App(tk.Tk):
             ttk.Button(self.setup, text='Browse', command=lambda k=key: self.browse(k)).grid(row=row, column=2, padx=8, pady=3)
             entry.bind('<FocusIn>', lambda _, h=hint: self.say(h))
         self.setup.columnconfigure(1, weight=1)
-        self.prepare = ttk.Button(self.setup, text='Set up', command=self.run_setup)
-        self.prepare.grid(row=len(FOLDERS), column=1, sticky='e', pady=6)
+        foot = ttk.Frame(self.setup); foot.grid(row=len(FOLDERS), column=0, columnspan=3, sticky='ew', padx=8, pady=6)
+        self.configured = tk.Label(foot, font=('Segoe UI', 9, 'bold')); self.configured.pack(side='left')
+        self.prepare = ttk.Button(foot, text='Configure Tool', command=self.run_setup); self.prepare.pack(side='right')
 
-        box = ttk.LabelFrame(self, text=' 2. Maps '); box.pack(fill='both', expand=True, **pad)
+        box = ttk.LabelFrame(self, text=' Maps '); box.pack(fill='both', expand=True, **pad)
         bar = ttk.Frame(box); bar.pack(fill='x', padx=8, pady=6)
         self.add = ttk.Button(bar, text='Add maps...', command=self.add_maps); self.add.pack(side='left')
         ttk.Button(bar, text='Remove', command=self.remove).pack(side='left', padx=6)
-        ttk.Button(bar, text='Open finished maps', command=self.open_output).pack(side='right')
+        ttk.Button(bar, text='Open Converted Folder', command=self.open_output).pack(side='right')
         self.list = ttk.Treeview(box, columns=('state',), height=6, selectmode='extended')
         self.list.heading('#0', text='Map', anchor='w'); self.list.heading('state', text='Status', anchor='w')
         self.list.column('#0', width=380); self.list.column('state', width=240)
+        self.force = tk.BooleanVar()
+        ttk.Checkbutton(box, text='Convert Incompatible Maps Anyways', variable=self.force).pack(side='bottom', anchor='w', padx=8, pady=6)
         self.list.pack(fill='both', expand=True, padx=8)
-        self.log = tk.Text(box, height=7, state='disabled', wrap='word', font=('Consolas', 9), relief='flat'); self.log.pack(fill='x', padx=8, pady=6)
+        self.list.bind('<Motion>', self.hover); self.list.bind('<Leave>', lambda _: self.hover())
+
+        shell = ttk.LabelFrame(self, text=' Console '); shell.pack(fill='both', expand=True, **pad)
+        self.log = tk.Text(shell, height=13, state='disabled', wrap='word', font=('Consolas', 9), relief='flat', bg='#0c0c0c', fg='#cccccc',
+                           insertbackground='#cccccc', selectbackground='#264f78', padx=8, pady=6)
+        bar = ttk.Scrollbar(shell, command=self.log.yview); self.log.config(yscrollcommand=bar.set)
+        bar.pack(side='right', fill='y', pady=6, padx=(0, 8)); self.log.pack(fill='both', expand=True, padx=(8, 0), pady=6)
+        for tag, colour in dict(name='#61afef', OK='#6ccb5f', WARNING='#e5c07b', MISSING='#f14c4c', DONE='#6ccb5f', STOPPED='#e5c07b', SKIPPED='#e5c07b', NEW='#6ccb5f', **{'TOO LARGE': '#f14c4c'}, FAILED='#f14c4c').items(): self.log.tag_config(tag, foreground=colour)
 
         foot = ttk.Frame(self); foot.pack(fill='x', **pad)
         self.status = ttk.Label(foot, text=''); self.status.pack(side='left')
@@ -48,6 +76,9 @@ class App(tk.Tk):
         self.busy = ttk.Progressbar(foot, mode='indeterminate', length=160)
         self.protocol('WM_DELETE_WINDOW', self.close)
         self.load(); self.refresh(); self.after(100, self.poll)
+        number, _, beta = pc2xb3.VERSION.partition('-beta.')
+        self.print(f'PC2XB3 BETA V{number}.{beta}' if beta else f'PC2XB3 V{number}'); self.print('World at War PC custom zombie maps to Xbox 360, by Lxcy')
+        self.after(200, self.check); self.after(400, self.look_for_update)
 
     # ---- state
     def load(self):
@@ -58,19 +89,97 @@ class App(tk.Tk):
         if sdk: self.paths['sdk'].set(str(sdk))
 
     def refresh(self):
-        ready, busy = pc2xb3.CONFIG.exists(), self.process is not None
-        self.prepare.config(text='Set up again' if ready else 'Set up', state='disabled' if busy else 'normal')
+        ready, busy = pc2xb3.CONFIG.exists(), self.process is not None or self.updating
+        self.prepare.config(state='disabled' if busy else 'normal')
         self.add.config(state='disabled' if busy else 'normal')
         self.go.config(text='Stop' if busy else 'Convert', command=self.stop if busy else self.run_convert,
-                       state='normal' if busy or ready and self.maps else 'disabled')
+                       state='disabled' if self.updating else 'normal' if busy or ready and self.maps else 'disabled')
         if busy: self.busy.pack(side='right', padx=12); self.busy.start(12)
         else: self.busy.stop(); self.busy.pack_forget()
-        if not busy: self.say('Choose your game folders, then press Set up' if not ready else 'Add the mod folders of the maps you want to convert' if not self.maps else 'Ready')
+        if not busy: self.say('Choose your game folders, then press Configure Tool' if not ready else 'Add the mod folders of the maps you want to convert' if not self.maps else 'Ready')
 
     def say(self, text): self.status.config(text=text)
 
-    def write(self, text):
-        self.log.config(state='normal'); self.log.insert('end', text); self.log.see('end'); self.log.config(state='disabled')
+    def rate(self, item):
+        """Show whether the map fits on a real console."""
+        self.sizes[item] = pc2xb3.size_rating(self.maps[item]); self.list.item(item, image=self.icons[self.sizes[item][0]])
+
+    def hover(self, event=None):
+        """Explain the icon of the map under the cursor."""
+        item = self.list.identify_row(event.y) if event and 'image' in self.list.identify_element(event.x, event.y) else None
+        if item != self.tipped or not item:
+            if self.tip: self.tip.destroy(); self.tip = None
+            self.tipped = item
+            if not item: return
+            self.tip = tk.Toplevel(self); self.tip.wm_overrideredirect(True); self.tip.attributes('-topmost', True)
+            tk.Label(self.tip, text=self.sizes[item][2], justify='left', wraplength=380, bg='#ffffe1', fg='black', relief='solid', bd=1, padx=8, pady=5).pack()
+        if self.tip: self.tip.geometry(f'+{event.x_root+16}+{event.y_root+18}')
+
+    def print(self, text, state=None, detail=''):
+        self.log.config(state='normal'); self.log.insert('end', '[PC2XB3]: ', 'name'); self.log.insert('end', text)
+        if state: self.log.insert('end', state, state)
+        if detail: self.log.insert('end', f' ({detail})')
+        self.log.insert('end', '\n'); self.log.see('end'); self.log.config(state='disabled')
+
+    def check(self):
+        """Show in the console whether everything needed to convert maps is there."""
+        self.print('Checking prerequisite status...')
+        missing = []
+        for name, state, detail in pc2xb3.prerequisites({k: Path(v.get()) for k, v in self.paths.items() if v.get()}):
+            self.print(f'  {name}: ', state, '' if state == 'MISSING' else detail)
+            if state == 'MISSING': missing.append(name)
+        ok = not missing
+        self.configured.config(text='Status: Configured' if ok else 'Status: Not configured', fg='#2e9e3f' if ok else '#d32f2f')
+        self.print('Done. Ready to convert.' if ok else 'Please configure PC2XB3 to get started.')
+
+    # ---- updates
+    def look_for_update(self):
+        self.print('Checking for updates...')
+        def look():
+            try: self.lines.put(('update', updater.newest(pc2xb3.VERSION)))
+            except Exception as e: self.lines.put(('update', e))
+        threading.Thread(target=look, daemon=True).start()
+
+    def found_update(self, found):
+        if isinstance(found, Exception): self.print('Could not check for updates', 'WARNING', str(found)[:120]); return
+        if not found: self.print('PC2XB3 is up to date'); return
+        version, url, sha256 = found
+        self.print(f'PC2XB3 {version} is available')
+        if not pc2xb3.FROZEN: self.print('This copy runs from source. Update it with git pull'); return
+        self.update_dialog(version, url, sha256)
+
+    def update_dialog(self, version, url, sha256):
+        """A window in front of PC2XB3 that shows the update being installed. It starts by itself."""
+        d = self.dialog = tk.Toplevel(self); d.title('PC2XB3 update'); d.transient(self); d.resizable(False, False)
+        d.protocol('WM_DELETE_WINDOW', lambda: None)
+        frame = ttk.Frame(d, padding=16); frame.pack(fill='both')
+        ttk.Label(frame, text=f'Updating to PC2XB3 {version}', font=('Segoe UI', 11, 'bold')).pack(anchor='w')
+        ttk.Label(frame, text=f'You have {pc2xb3.VERSION}. PC2XB3 restarts by itself when the update is done.\nYour settings and finished maps are kept.', justify='left').pack(anchor='w', pady=(6, 8))
+        self.update_text = ttk.Label(frame, text='Starting the download...'); self.update_text.pack(anchor='w')
+        self.update_bar = ttk.Progressbar(frame, length=400, maximum=1000); self.update_bar.pack(fill='x', pady=(6, 0))
+        self.update_button = ttk.Button(frame, text='Continue without updating', command=d.destroy)
+        d.update_idletasks()
+        d.geometry(f'+{self.winfo_rootx() + (self.winfo_width() - d.winfo_width()) // 2}+{self.winfo_rooty() + (self.winfo_height() - d.winfo_height()) // 3}')
+        d.grab_set()
+        self.updating = True; self.refresh(); self.print(f'Downloading PC2XB3 {version}...')
+        def fetch():
+            try: self.lines.put(('downloaded', updater.download(url, sha256, ROOT, lambda done, total: self.lines.put(('progress', (done, total))))))
+            except Exception as e: self.lines.put(('downloaded', e))
+        threading.Thread(target=fetch, daemon=True).start()
+
+    def progress(self, amount):
+        done, total = amount
+        if total: self.update_bar.config(value=1000 * done // total)
+        self.update_text.config(text=f'Downloading... {done / 2**20:.0f} of {total / 2**20:.0f} MB' if total else f'Downloading... {done / 2**20:.0f} MB')
+
+    def downloaded(self, app):
+        if isinstance(app, Exception):
+            self.updating = False; self.refresh(); self.print('The update failed', 'FAILED', str(app)[:160])
+            self.update_text.config(text=f'The update failed: {str(app)[:160]}\nPC2XB3 tries again the next time it starts.', wraplength=400)
+            self.dialog.protocol('WM_DELETE_WINDOW', self.dialog.destroy); self.update_button.pack(anchor='e', pady=(12, 0))
+            return
+        self.update_bar.config(value=1000); self.update_text.config(text='Installing and restarting...'); self.print('Installing the update and restarting...')
+        self.after(600, lambda: (updater.install(app, ROOT, os.getpid(), restart=True), self.destroy()))
 
     # ---- buttons
     def browse(self, key):
@@ -80,6 +189,7 @@ class App(tk.Tk):
         if key == 'xbox' and not self.paths['codxe_patch'].get():
             found = pc2xb3.find_patch(Path(path))
             if found: self.paths['codxe_patch'].set(str(found))
+        self.check()
 
     def add_maps(self):
         path = filedialog.askdirectory(title='A mod folder, or a folder with several of them')
@@ -88,12 +198,15 @@ class App(tk.Tk):
         if not found: messagebox.showinfo('PC2XB3', 'No map .ff file was found in that folder.\n\nInstall or unpack the PC map first, then choose its mod folder.'); return
         for f in found:
             if f not in self.maps.values():
-                self.maps[self.list.insert('', 'end', text=f'{pc2xb3.arena_title(f.parent, f.stem)}  ({f.stem})', values=('Waiting',))] = f
+                title = pc2xb3.arena_title(f.parent, f.stem)
+                item = self.list.insert('', 'end', text=f.stem if title == f.stem else f'{title} ({f.stem})', values=('Waiting',))
+                self.maps[item] = f; self.rate(item)
+                self.print(f'{self.list.item(item, "text")}: ', self.sizes[item][0])
         self.refresh()
 
     def remove(self):
         if self.process: return
-        for i in self.list.selection(): self.list.delete(i); del self.maps[i]
+        for i in self.list.selection(): self.list.delete(i); del self.maps[i], self.sizes[i]
         self.refresh()
 
     def open_output(self):
@@ -106,19 +219,28 @@ class App(tk.Tk):
         args = ['setup']
         for k, _, _ in FOLDERS:
             if self.paths[k].get(): args += ['--' + k.replace('_', '-'), self.paths[k].get()]
-        self.start(args, lambda ok: self.say('Ready. Add the maps you want to convert' if ok else 'Setup did not finish. The reason is in the box above'))
+        def finished(ok):
+            self.say('Ready. Add the maps you want to convert' if ok else 'Setup did not finish. The reason is in the console')
+            if ok: self.check()
+        self.print('Starting setup'); self.start(args, finished)
 
     def run_convert(self):
         todo = [i for i in self.maps if self.list.set(i, 'state') != 'Done']; self.stopped = False
+        if not self.force.get():
+            for i in [i for i in todo if self.sizes[i][0] == 'TOO LARGE']:
+                todo.remove(i); self.list.set(i, 'state', 'Skipped: too large'); self.print(f'{self.list.item(i, "text")}: ', 'SKIPPED', 'too large for the console')
+        if not todo: self.say('Nothing to convert. Tick Convert Incompatible Maps Anyways to convert maps with a red X' if any(s[0] == 'TOO LARGE' for s in self.sizes.values()) else 'All maps are done'); return
         def following(ok=None, done=None):
-            if done: self.list.set(done, 'state', 'Done' if ok else 'Stopped' if self.stopped else 'Failed')
+            if done:
+                self.rate(done); state = 'Done' if ok else 'Stopped' if self.stopped else 'Failed'
+                self.list.set(done, 'state', state); self.print(f'{self.list.item(done, "text")}: ', state.upper())
             if self.stopped or not todo:
                 if done:
                     good = sum(self.list.set(i, 'state') == 'Done' for i in self.maps)
                     self.say(f'{good} of {len(self.maps)} maps are done. Copy their folders into CodXe\'s usermaps folder')
                 return
             item = todo.pop(0); self.list.set(item, 'state', 'Converting'); self.list.see(item)
-            self.start(['convert', str(self.maps[item])], lambda good: following(good, item), item)
+            self.start(['convert', str(self.maps[item])] + (['--allow-too-large'] if self.force.get() else []), lambda good: following(good, item), item)
         following()
 
     def stop(self):
@@ -145,8 +267,9 @@ class App(tk.Tk):
         try:
             while True:
                 line = self.lines.get_nowait()
-                if isinstance(line, str):
-                    self.write(line)
+                if isinstance(line, tuple): getattr(self, {'update': 'found_update', 'downloaded': 'downloaded', 'progress': 'progress'}[line[0]])(line[1])
+                elif isinstance(line, str):
+                    if line.strip() and not line.startswith('  size warning:'): self.print(line.rstrip())
                     if self.item and line.startswith('  ') and line[2:3].isupper() and len(line) < 60 and ':' not in line: self.list.set(self.item, 'state', line.strip())
                 else:
                     self.process = None; self.refresh(); self.done(line.returncode == 0)

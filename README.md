@@ -8,7 +8,7 @@ PC2XB3 rebuilds each map for the console. It does not patch an existing Xbox fil
 
 ## What you need
 
-- Windows 10 or 11, 64-bit, with 8 GB of free memory and about 10 GB of free disk space
+- Windows 10 or 11, 64-bit, or 64-bit Linux, with 8 GB of free memory and about 10 GB of free disk space. On Linux, the map authors' own sounds also need Wine
 - Your own PC copy of World at War, in English (`zone/english`)
 - Your own Xbox 360 copy, extracted to a folder (not an ISO). It must include the downloadable zombie maps: `nazi_zombie_asylum.ff`, `nazi_zombie_sumpf.ff` and `nazi_zombie_factory.ff`, with `nazi_zombie_factory_load.ff` and `nazi_zombie_factory_patch.ff`
 - The PC custom map, installed or unpacked, with its complete mod folder
@@ -18,11 +18,14 @@ PC2XB3 rebuilds each map for the console. It does not patch an existing Xbox fil
 
 ## Convert a map
 
-1. Download `PC2XB3-<version>-windows.zip` from [Releases](https://github.com/LxcyBear/PC2XB3/releases) and unpack it. Nothing needs to be installed.
-2. Open `PC2XB3.exe`, choose your two game folders and press **Set up**. This is needed once and takes a few minutes. Your game files are only read.
-3. Press **Add maps** and choose the PC map's mod folder, or a folder with several. Keep the mod folder complete.
+1. Download `PC2XB3-<version>-windows.zip` (or `-linux.tar.gz`) from [Releases](https://github.com/LxcyBear/PC2XB3/releases) and unpack it. Nothing needs to be installed.
+2. Open `PC2XB3.exe` (`PC2XB3` on Linux), choose your two game folders and press **Configure Tool**. This is needed once and takes a few minutes. Your game files are only read.
+3. Press **Add maps** and choose the PC map's mod folder, or a folder with several. Keep the mod folder complete. An icon shows whether each map fits on a real console. Point at it for the reason:
+   - ✔ green: should fit
+   - ⚠ yellow: may be too large. It is converted, but may run out of memory on a console
+   - ✖ red: too large for a console. It is skipped unless you tick **Convert Incompatible Maps Anyways**. It may still run in Xenia
 4. Press **Convert**. A map takes a few minutes.
-5. Press **Open finished maps** and copy the map's folder into CodXe's `usermaps` folder. The map appears under **Custom Maps**.
+5. Press **Open Converted Folder** and copy the map's folder into CodXe's `usermaps` folder. The map appears under **Custom Maps**.
 
 | CodXe version | Xbox 360 | Xenia |
 | --- | --- | --- |
@@ -31,11 +34,13 @@ PC2XB3 rebuilds each map for the console. It does not patch an existing Xbox fil
 
 In both, `patch.ff` and `patch_ui.ff` are in the `zone` folder beside `usermaps`.
 
-Press **Set up again** after you update CodXe, and convert your maps again if their preview pictures are missing. CodXe changed the size of these pictures, and the converter follows the version you have.
+PC2XB3 updates itself. When a new version is released, it is downloaded and installed when PC2XB3 starts, and your settings and maps are kept.
+
+Press **Configure Tool** again after you update CodXe, and convert your maps again if their preview pictures are missing. CodXe changed the size of these pictures, and the converter follows the version you have.
 
 ## Command line
 
-`pc2xb3-cli.exe` in the same folder does the same:
+`pc2xb3-cli.exe` (`pc2xb3-cli` on Linux) in the same folder does the same:
 
 ```
 pc2xb3-cli setup --pc "D:\PC World at War" --xbox "D:\Xbox World at War" --codxe-patch "D:\...\_codxe\zone\patch.ff"
@@ -43,7 +48,7 @@ pc2xb3-cli convert "D:\mods\nazi_zombie_example" --title "Example" --author "Map
 pc2xb3-cli convert "D:\mods"
 ```
 
-The last line converts every map in the folder. `check` tells you if anything is missing, and `list FOLDER` shows the maps it finds.
+The last line converts every map in the folder. `check` tells you if anything is missing, `list FOLDER` shows the maps it finds and whether they fit on a console, and `update` installs the newest version.
 
 | Option | Use |
 | --- | --- |
@@ -51,6 +56,7 @@ The last line converts every map in the folder. `check` tells you if anything is
 | `--preview IMAGE`, `--crop x,y,w,h` | Picture for the map list and the loading screen. Defaults to the author's loading screen |
 | `--extra FILE...` | More fast files that the mod loads |
 | `--budget MB` | Memory limit, 178 by default |
+| `--allow-too-large` | Also convert maps that are too large for a real console |
 | `--reverb keep` | Keep echo that was copied unchanged from a stock map. It is removed by default |
 | `--out DIR` | Where to write the map |
 
@@ -70,7 +76,9 @@ Every build leaves a `report.json` in `.cache/maps/<map>/<version>/`. It lists w
 
 The console has 512 MB, shared by the game, the map and everything on screen. Maps of up to 181 MB have run on a real console, and maps of 240 MB and more ran out of memory. Xenia accepts both, so a map that runs in Xenia can still be too big for the console.
 
-The converter scales down the largest textures until the map fits the limit. It uses the author's own smaller versions when they exist, and averages the original pixels when they don't.
+The converter scales down the largest textures until the map fits the limit. It uses the author's own smaller versions when they exist, and averages the original pixels when they don't. Models, sounds and the world can't be made smaller, so some maps stay above the limit. Maps of 182 to 239 MB are converted with a warning. Maps of 240 MB and more are only converted with `--allow-too-large` or the checkbox.
+
+Before a map is converted, its size is estimated from its files, accurate to about 25 MB. After a conversion, the icon shows the measured size.
 
 ## Known limits
 
@@ -91,7 +99,7 @@ python gui.py
 python pc2xb3.py --help
 ```
 
-`python release/build.py` makes the Windows package. Linux also works from source, with Wine for the audio encoder, but the current version was only tested on Windows.
+`python release/build.py` makes the package for the system it runs on. The Linux package is built and started by the automatic checks on GitHub, but it hasn't been used to convert a map yet. Conversions were tested on Windows.
 
 ## Reporting a problem
 

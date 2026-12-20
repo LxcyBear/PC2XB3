@@ -22,7 +22,11 @@ jobs:
       - run: dotnet build -c Release tools/source-driven/TextureEncode
       - run: dotnet build -c Release tools/source-driven/AnimEncode
   package:
-    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, windows-latest]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -36,4 +40,22 @@ jobs:
           dotnet-version: 8.0.x
       - run: pip install -r requirements.txt pyinstaller
       - run: python release/build.py
-      - run: dist/PC2XB3/pc2xb3-cli.exe --version
+      - name: Try the package
+        shell: bash
+        run: |
+          cd dist/PC2XB3
+          ./pc2xb3-cli --version
+          ./pc2xb3-cli update --check
+          ./pc2xb3-cli check || true
+          ./pc2xb3-cli list . && echo listed
+      - name: Open the window
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get install -y xvfb >/dev/null
+          cd dist/PC2XB3
+          xvfb-run -a sh -c './PC2XB3 & sleep 15; kill -0 $! && echo "the window is running" && kill $!'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: package-${{ runner.os }}
+          path: dist/PC2XB3-*
+          if-no-files-found: error

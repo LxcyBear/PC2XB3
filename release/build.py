@@ -1,16 +1,16 @@
 #!/usr/bin/env python3
-"""Build the Windows release: dist/PC2XB3 and dist/PC2XB3-<version>-windows.zip.
+"""Build the release for this platform: dist/PC2XB3 and dist/PC2XB3-<version>-windows.zip or -linux.tar.gz.
 
-Needs Windows, Python 3.12 with `pip install -r requirements.txt pyinstaller`, Node.js 20+ and the .NET 8 SDK or newer.
+Needs Windows or Linux (x64), Python 3.12 with Tk with `pip install -r requirements.txt pyinstaller`, Node.js 20+ and the .NET 8 SDK or newer.
 People who download the result need none of these.
 """
-import os, shutil, subprocess, sys, zipfile
+import os, shutil, subprocess, sys, tarfile, zipfile
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent; ROOT = HERE.parent; sys.path.insert(0, str(ROOT))
 import pc2xb3
 
-DIST = ROOT/'dist'; APP = DIST/'PC2XB3'
+DIST = ROOT/'dist'; APP = DIST/'PC2XB3'; WINDOWS = os.name == 'nt'
 BANNED = {'.ff', '.iwd', '.iwi', '.xma', '.xex', '.lib', '.bik'}      # game, map and SDK files
 
 
@@ -25,23 +25,27 @@ for name in filter(None, tracked):
     (APP/name).parent.mkdir(parents=True, exist_ok=True); shutil.copy2(ROOT/name, APP/name)
 (APP/'bin').mkdir()
 for project in pc2xb3.HELPERS:
-    run('dotnet', 'publish', ROOT/'tools/source-driven'/project, '-c', 'Release', '-r', 'win-x64', '--self-contained', '-p:PublishSingleFile=true',
+    run('dotnet', 'publish', ROOT/'tools/source-driven'/project, '-c', 'Release', '-r', 'win-x64' if WINDOWS else 'linux-x64', '--self-contained', '-p:PublishSingleFile=true',
         '-p:PublishTrimmed=true', '-p:InvariantGlobalization=true', '-p:DebugType=none', '-o', ROOT/'build'/project)
-    shutil.copy2(ROOT/'build'/project/(project + '.exe'), APP/'bin')
-node = Path(shutil.which('node')); shutil.copy2(node, APP/'bin/node.exe')
+    shutil.copy2(ROOT/'build'/project/(project + pc2xb3.EXE), APP/'bin')
+node = Path(shutil.which('node')).resolve(); shutil.copy2(node, APP/'bin'/('node' + pc2xb3.EXE))
 licences = APP/'licences'; licences.mkdir()
 shutil.copy2(HERE/'Node.js-LICENSE.txt', licences)
 import importlib.metadata as meta
 for package in ('av', 'Pillow'):
     for f in meta.files(package) or ():
         if 'licen' in f.name.lower(): shutil.copy2(f.locate(), licences/f'{package}-{f.name}')
-shutil.copy2(Path(sys.base_prefix)/'LICENSE.txt', licences/'Python.txt')
+shutil.copy2(next(p for p in (Path(sys.base_prefix)/'LICENSE.txt', Path(sys.base_prefix)/f'lib/python{sys.version_info.major}.{sys.version_info.minor}/LICENSE.txt') if p.is_file()), licences/'Python.txt')
 for name in ('LICENSE', 'THIRD_PARTY_NOTICES.md', 'CHANGELOG.md'): shutil.copy2(ROOT/name, APP)
 shutil.copy2(HERE/'START HERE.txt', APP)
 bad = [f for f in APP.rglob('*') if f.suffix.lower() in BANNED or f.name in pc2xb3.WORKERS]
 if bad: sys.exit(f'must not be released: {bad}')
-out = DIST/f'PC2XB3-{pc2xb3.VERSION}-windows.zip'
-with zipfile.ZipFile(out, 'w', zipfile.ZIP_DEFLATED, compresslevel=9) as z:
-    for f in sorted(APP.rglob('*')):
-        if f.is_file(): z.write(f, Path('PC2XB3')/f.relative_to(APP))
+import updater
+out = DIST/updater.package_name(pc2xb3.VERSION)
+if WINDOWS:
+    with zipfile.ZipFile(out, 'w', zipfile.ZIP_DEFLATED, compresslevel=9) as z:
+        for f in sorted(APP.rglob('*')):
+            if f.is_file(): z.write(f, Path('PC2XB3')/f.relative_to(APP))
+else:       # tar keeps the programs executable
+    with tarfile.open(out, 'w:gz', compresslevel=9) as t: t.add(APP, 'PC2XB3')
 print(out, out.stat().st_size >> 20, 'MB')
