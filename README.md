@@ -2,16 +2,18 @@
 
 Converts PC custom zombie maps for **Call of Duty: World at War** into Xbox 360 user maps that load through [CodXe](https://github.com/michaeloliverx/codxe).
 
-**This is a beta.** Maps load and play, but expect bugs. See [Known limits](#known-limits).
+**This is a beta.** More than a dozen converted maps have been run on a real Xbox 360, and maps also run in Xenia, but expect bugs. See [Known limits](#known-limits).
 
 PC2XB3 rebuilds each map for the console. It does not patch an existing Xbox file. World geometry, models, animations, textures, sounds, effects, weapons and scripts are read from the PC map and written in the Xbox 360 format. Stock assets come from your own copy of the Xbox 360 game.
 
 ## What you need
 
 - Windows 10 or 11, 64-bit, with 8 GB of free memory and about 10 GB of free disk space
-- Your own PC copy of World at War, and your own Xbox 360 copy extracted to a folder
+- Your own PC copy of World at War, in English (`zone/english`)
+- Your own Xbox 360 copy, extracted to a folder (not an ISO). It must include the downloadable zombie maps: `nazi_zombie_asylum.ff`, `nazi_zombie_sumpf.ff` and `nazi_zombie_factory.ff`, with `nazi_zombie_factory_load.ff` and `nazi_zombie_factory_patch.ff`
+- The PC custom map, installed or unpacked, with its complete mod folder
 - A modified Xbox 360 (or Xenia Canary) with World at War, title update 7 and [CodXe](https://github.com/michaeloliverx/codxe)
-- CodXe's `patch.ff` and `patch_ui.ff`, from `_codxe/zone`
+- CodXe's `patch.ff` and `patch_ui.ff`, both from the version that you play with
 - Optional: the Xbox 360 SDK with its Windows x64 libraries. The map authors' own sounds need its encoder, which can't be shipped here. Without it, only stock sounds play
 
 ## Convert a map
@@ -20,7 +22,14 @@ PC2XB3 rebuilds each map for the console. It does not patch an existing Xbox fil
 2. Open `PC2XB3.exe`, choose your two game folders and press **Set up**. This is needed once and takes a few minutes. Your game files are only read.
 3. Press **Add maps** and choose the PC map's mod folder, or a folder with several. Keep the mod folder complete.
 4. Press **Convert**. A map takes a few minutes.
-5. Press **Open finished maps** and copy the map's folder to `_codxe/usermaps/` next to the Xbox game. The map appears under **Custom Maps**.
+5. Press **Open finished maps** and copy the map's folder into CodXe's `usermaps` folder. The map appears under **Custom Maps**.
+
+| CodXe version | Xbox 360 | Xenia |
+| --- | --- | --- |
+| [Beta, r431](https://beta.codxenon.dev/setup/) | `_codxe/games/t4/usermaps/` on the drive with CodXe | `plugins/4156081C/_codxe/usermaps/` in Xenia's folder |
+| r351 | `_codxe/usermaps/` next to the game | `_codxe/usermaps/` next to the game |
+
+In both, `patch.ff` and `patch_ui.ff` are in the `zone` folder beside `usermaps`.
 
 Press **Set up again** after you update CodXe, and convert your maps again if their preview pictures are missing. CodXe changed the size of these pictures, and the converter follows the version you have.
 
@@ -53,7 +62,7 @@ Every build leaves a `report.json` in `.cache/maps/<map>/<version>/`. It lists w
 | --- | --- |
 | `<map>.ff` | The map. Short sounds are inside it |
 | `<map>_patch.ff` | Replacements of common files, when the mod has any |
-| `<map>_load.ff`, `<map>_load.bik` | The loading screen. CodXe versions that don't play the `.bik` show the picture in the `.ff` |
+| `<map>_load.ff`, `<map>_load.bik` | The loading screen. CodXe r431 plays the `.bik`. Older versions show the picture in the `.ff` |
 | `sounds/` | Streamed sounds, such as music |
 | `map.json`, `map.arena`, `preview.dds` | Name, text and picture for the map list |
 
@@ -63,41 +72,9 @@ The console has 512 MB, shared by the game, the map and everything on screen. Ma
 
 The converter scales down the largest textures until the map fits the limit. It uses the author's own smaller versions when they exist, and averages the original pixels when they don't.
 
-## Tested maps
-
-These maps loaded and played in short Xenia sessions with an earlier build of the converter. That does not prove that they fit on a real console.
-
-| Map | Size in memory |
-| --- | --- |
-| 1337 | 124 MB |
-| Apex Mirage | 177 MB |
-| Asgard | 177 MB |
-| Aztec | 175 MB |
-| Backrooms | 172 MB |
-| Bad Subway | 136 MB |
-| Ballbags 2 | 126 MB |
-| Ballbags Map | 136 MB |
-| Base Ball Field II | 178 MB |
-| Danger | 179 MB |
-| FRU Mansion | 169 MB |
-| Garrys | 161 MB |
-| Night Der Hospital | 196 MB (above the largest size proven on a console) |
-| Panic Center | 178 MB |
-| Paradise | 178 MB |
-| Portal | 131 MB |
-| Probox Map | 166 MB |
-| Simpsons | 173 MB |
-| Snow,Snow,Snow!!! | 178 MB |
-| Surv | 177 MB |
-| The Escape | 178 MB |
-| Tower | 91 MB |
-| Upside | 171 MB |
-| Ward | 178 MB |
-
 ## Known limits
 
-- Xenia tests were short sessions. Late rounds, Easter eggs, buyable endings and co-op have not been tested
-- The loading videos were checked with FFmpeg, not in CodXe. Its latest release doesn't play them yet
+- Late rounds, Easter eggs, buyable endings and co-op have had little testing
 - Custom menus from PC mods are left out, and the stock Xbox menus are used
 - Effects that depend on PC-only shaders use the closest shader on the console
 - A few scripts are adjusted where the console behaves differently. `report.json` lists each change under `platformEdits`
