@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build the release for this platform: dist/PC2XB3 and dist/PC2XB3-<version>-windows.zip or -linux.tar.gz.
+"""Build the release for this platform, in dist or the folder given: dist/PC2XB3 and dist/PC2XB3-<version>-windows.zip or -linux.tar.gz.
 
 Needs Windows or Linux (x64), Python 3.12 with Tk with `pip install -r requirements.txt pyinstaller`, Node.js 20+ and the .NET 8 SDK or newer.
 People who download the result need none of these.
@@ -10,7 +10,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent; ROOT = HERE.parent; sys.path.insert(0, str(ROOT))
 import pc2xb3
 
-DIST = ROOT/'dist'; APP = DIST/'PC2XB3'; WINDOWS = os.name == 'nt'
+DIST = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else ROOT/'dist'; APP = DIST/'PC2XB3'; WINDOWS = os.name == 'nt'
 BANNED = {'.ff', '.iwd', '.iwi', '.xma', '.xex', '.lib', '.bik'}      # game, map and SDK files
 
 

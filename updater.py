@@ -73,17 +73,20 @@ def safe(folder, names):
 def install(app, root, pid, restart):
     """Start a script that waits for process pid to end, copies app over root and optionally starts PC2XB3 again."""
     if os.name == 'nt':
-        script = root/'.update/install.cmd'
-        skip = ' '.join(f'"{root/k}"' for k in KEEP if '.' not in k[1:]) ; files = ' '.join(k for k in KEEP if '.' in k[1:])
+        script = root/'.update-install.cmd'      # outside .update, which it removes
+        skip = ' '.join(k for k in KEEP if not k.endswith('.json')); files = ' '.join(k for k in KEEP if k.endswith('.json'))
         script.write_text('\r\n'.join([
             '@echo off',
             ':wait',
-            f'tasklist /FI "PID eq {pid}" 2>nul | find "{pid}" >nul && (timeout /t 1 /nobreak >nul & goto wait)',
-            f'robocopy "{app}" "{root}" /E /R:30 /W:1 /NFL /NDL /NJH /NJS /XD {skip} /XF {files} >nul',
+            f'tasklist /FI "PID eq {pid}" /NH 2>nul | find " {pid} " >nul && (ping -n 2 127.0.0.1 >nul & goto wait)',
+            f'robocopy "{app}" "{root}" /E /R:30 /W:1 /NFL /NDL /NJH /NJS /NP /XD {skip} /XF {files} >nul',
             f'if %ERRORLEVEL% GEQ 8 (echo The update could not be copied. The new version is in "{app}" & pause & exit /b 1)',
+            f'rmdir /s /q "{root/".update"}"',
             *([f'start "" "{root/"PC2XB3.exe"}"'] if restart else []),
-            f'rmdir /s /q "{root/".update"}"', '']), 'utf8')
-        subprocess.Popen(['cmd', '/c', str(script)], creationflags=0x08000000 | 0x00000008, close_fds=True)      # hidden, detached
+            '(goto) 2>nul & del "%~f0"', '']), 'utf8')
+        hidden, group, breakaway = 0x08000000, 0x00000200, 0x01000000
+        try: subprocess.Popen(['cmd', '/c', str(script)], creationflags=hidden | group | breakaway, close_fds=True, cwd=root)
+        except OSError: subprocess.Popen(['cmd', '/c', str(script)], creationflags=hidden | group, close_fds=True, cwd=root)       # not allowed to leave its job
     else:
         script = root/'.update/install.sh'
         script.write_text('\n'.join([
