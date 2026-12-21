@@ -13,6 +13,8 @@
 - Every map gets a loading screen, black when the author made none, instead of the missing texture pattern
 - Rumble the map uses is registered when it starts, so the console no longer stops with "Could not play rumble"
 - UGX Mod 1.0 and 1.1 maps skip the host's game mode vote and play Classic
+- Skyboxes taken from multiplayer maps get their real textures (read from the Xbox game's signed multiplayer zones) instead of plain grey, which also fixes the heavy lag facing Super Mario 64's castle
+- Black Ops perk packs' Mule Kick lets you carry a third gun
 
 ## 0.1.0-beta.4
 

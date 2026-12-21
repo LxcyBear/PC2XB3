@@ -167,8 +167,21 @@ def setup(args):
     print('reading the stock game files, which takes a few minutes the first time', flush=True)
     add('pc', [paths['pc']/'zone/english'/(n+'.ff') for n in PC_FILES])
     add('xbox', [paths['xbox']/(n+'.ff') for n in XBOX_FILES] + [paths['codxe_patch']])
+    optional('xbox', multiplayer(paths['xbox']))
     CONFIG.write_text(json.dumps({k: str(v) for k, v in paths.items()}, indent=1) + '\n', 'utf8')
     print('ready')
+
+
+def multiplayer(xbox):
+    """The console's multiplayer map zones: a last place to find stock assets, such as the skies custom maps borrow."""
+    return [f for f in sorted(Path(xbox).glob('mp_*.ff')) if not f.stem.endswith('_load')]
+
+
+def optional(family, files):
+    """Index fast files that help but are not required: one that cannot be read is skipped."""
+    known = index()
+    todo = [f for f in files if str(f) not in known or known[str(f)].get('source') != hashlib.sha256(f.read_bytes()).hexdigest()]
+    if todo: script(TOOLS/'index_zones.py', family, *todo)
 
 
 def prerequisites(paths):
@@ -368,6 +381,8 @@ def convert_one(args, source):
     if rating != 'OK': print('  size warning: ' + why, flush=True)
     folder = source.parent
     add('pc', [f for f in sorted(folder.glob('*.ff')) if not f.stem.endswith('_load')])
+    new = [f for f in multiplayer(paths['xbox']) if str(f) not in index()]
+    if new: print('reading the multiplayer maps once, for the stock assets custom maps borrow', flush=True); optional('xbox', new)
     title = args.title or arena_title(folder, name)
     builds = ROOT/'.cache/maps'/name; n = 1
     while (builds/f'v{n}').exists(): n += 1

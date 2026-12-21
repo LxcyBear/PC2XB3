@@ -94,6 +94,10 @@ class Build:
         for n in args.library.split(','):
             q=indexed(args.xbox/(n+'.ff'))
             self.library.append([{(K[kk],nn.lower()) for kk,nn in names(INDEX[q]['zone']) if not nn.startswith(',')},q,None])
+        for f in sorted(args.xbox.glob('mp_*.ff')):     # multiplayer zones last: skies and props custom maps borrow
+            q=os.path.normcase(f.resolve())
+            if not f.stem.endswith('_load') and 'zone' in INDEX.get(q,{}):
+                self.library.append([{(K[kk],nn.lower()) for kk,nn in names(INDEX[q]['zone']) if not nn.startswith(',')},q,None])
         self.by={}
         for z in self.sources:
             for k,a in z.by_key.items():
@@ -269,6 +273,14 @@ class Build:
             if re.search(rb'openMenu\(\s*game\["tom_music_player"\]\s*\)',d) and b'menuresponse' in d:
                 d,n=self.song_menu(d)
                 if n: self.edits.append((c.name,'music player menu drawn by script',n))
+            if re.search(rb'primaryWeapons\.size\s*>=\s*2\b',d) and b'GetWeaponsListPrimaries' in d:
+                # Black Ops perk packs give Mule Kick by setting self.inventorySize = 3, but the stock weapon scripts
+                # take the held gun at two weapons no matter what, so the perk never worked (on the PC either).
+                # Honour inventorySize when a map sets it; maps that never do keep the stock limit of two.
+                d,n=re.subn(rb'primaryWeapons\.size\s*>=\s*2\b',rb'primaryWeapons.size >= self pc2xb3_weapon_limit()',d)
+                end=len(d.rstrip(b'\0'))
+                d=d[:end]+b'\npc2xb3_weapon_limit()\n{\n\tif( isDefined( self.inventorySize ) && self.inventorySize > 2 )\n\t\treturn self.inventorySize;\n\treturn 2;\n}\n'+d[end:]
+                self.edits.append((c.name,'weapon limit follows inventorySize (Mule Kick)',n))
             if c.name==f'maps/{self.name}.gsc':
                 # The PC ignores rumble that was never registered; the console stops with "Could not play rumble".
                 # Register the stock rumbles first thing, before any script can wait and miss the precache window.

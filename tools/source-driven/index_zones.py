@@ -10,6 +10,12 @@ out=Path('.cache/zones'); out.mkdir(exist_ok=True)
 def unpack(path):
     b=path.read_bytes()
     if b[:8]==b'IWffu100': return zlib.decompress(b[12:])
+    if b[:8]==b'IWff0100' and b[12:20]==b'IWffs100':
+        # Signed (multiplayer) fast file: a 0x2000 byte signature header, then 2 MiB pieces of the zlib stream,
+        # each after a 0x2000 byte block of hashes.
+        pos,parts=0x200c,[]
+        while pos<len(b): pos+=0x2000; parts.append(b[pos:pos+0x200000]); pos+=0x200000
+        return zlib.decompress(b''.join(parts))
     raise ValueError(f'container {b[:8]}')
 def one(a):
     family,path=a
