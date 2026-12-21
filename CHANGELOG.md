@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- The map list's status only shows **Standing By** or **Converting**. Each step, and whether a map was done, failed or skipped, is in the console
+
 ## 0.1.0-beta.4
 
 - The **Convert** button is always visible. On small screens, or with Windows display scaling above 100%, the window was taller than the screen and the button was cut off

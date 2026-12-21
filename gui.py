@@ -38,7 +38,7 @@ class App(tk.Tk):
         width, height = min(820, self.winfo_screenwidth() - 40), min(720, self.winfo_screenheight() - 100)
         self.geometry(f'{width}x{height}+{max(0, (self.winfo_screenwidth() - width) // 2)}+{max(0, (self.winfo_screenheight() - height - 60) // 2)}')
         self.minsize(560, 420)
-        self.lines = queue.Queue(); self.process = None; self.maps = {}; self.stopped = False; self.updating = False
+        self.lines = queue.Queue(); self.process = None; self.maps = {}; self.converted = set(); self.stopped = False; self.updating = False
         self.sizes = {}; self.tip = self.tipped = None; self.icons = {k: icon(k) for k in ('OK', 'WARNING', 'TOO LARGE')}
         pad = dict(padx=12, pady=6)
         # Packed first, at the bottom: when the window is short the console shrinks, never the Convert bar.
@@ -204,14 +204,14 @@ class App(tk.Tk):
         for f in found:
             if f not in self.maps.values():
                 title = pc2xb3.arena_title(f.parent, f.stem)
-                item = self.list.insert('', 'end', text=f.stem if title == f.stem else f'{title} ({f.stem})', values=('Waiting',))
+                item = self.list.insert('', 'end', text=f.stem if title == f.stem else f'{title} ({f.stem})', values=('Standing By',))
                 self.maps[item] = f; self.rate(item)
                 self.print(f'{self.list.item(item, "text")}: ', self.sizes[item][0])
         self.refresh()
 
     def remove(self):
         if self.process: return
-        for i in self.list.selection(): self.list.delete(i); del self.maps[i], self.sizes[i]
+        for i in self.list.selection(): self.list.delete(i); del self.maps[i], self.sizes[i]; self.converted.discard(i)
         self.refresh()
 
     def open_output(self):
@@ -230,18 +230,20 @@ class App(tk.Tk):
         self.print('Starting setup'); self.start(args, finished)
 
     def run_convert(self):
-        todo = [i for i in self.maps if self.list.set(i, 'state') != 'Done']; self.stopped = False
+        todo = [i for i in self.maps if i not in self.converted]; self.stopped = False
         if not self.force.get():
             for i in [i for i in todo if self.sizes[i][0] == 'TOO LARGE']:
-                todo.remove(i); self.list.set(i, 'state', 'Skipped: too large'); self.print(f'{self.list.item(i, "text")}: ', 'SKIPPED', 'too large for the console')
+                todo.remove(i); self.print(f'{self.list.item(i, "text")}: ', 'SKIPPED', 'too large for the console')
         if not todo: self.say('Nothing to convert. Tick Convert Incompatible Maps Anyways to convert maps with a red X' if any(s[0] == 'TOO LARGE' for s in self.sizes.values()) else 'All maps are done'); return
         def following(ok=None, done=None):
             if done:
                 self.rate(done); state = 'Done' if ok else 'Stopped' if self.stopped else 'Failed'
-                self.list.set(done, 'state', state); self.print(f'{self.list.item(done, "text")}: ', state.upper())
+                if ok: self.converted.add(done)
+                # The list only shows Standing By or Converting: how it went is in the console.
+                self.list.set(done, 'state', 'Standing By'); self.print(f'{self.list.item(done, "text")}: ', state.upper())
             if self.stopped or not todo:
                 if done:
-                    good = sum(self.list.set(i, 'state') == 'Done' for i in self.maps)
+                    good = sum(i in self.converted for i in self.maps)
                     self.say(f'{good} of {len(self.maps)} maps are done. Copy their folders into CodXe\'s usermaps folder')
                 return
             item = todo.pop(0); self.list.set(item, 'state', 'Converting'); self.list.see(item)
@@ -275,7 +277,6 @@ class App(tk.Tk):
                 if isinstance(line, tuple): getattr(self, {'update': 'found_update', 'downloaded': 'downloaded', 'progress': 'progress'}[line[0]])(line[1])
                 elif isinstance(line, str):
                     if line.strip() and not line.startswith('  size warning:'): self.print(line.rstrip())
-                    if self.item and line.startswith('  ') and line[2:3].isupper() and len(line) < 60 and ':' not in line: self.list.set(self.item, 'state', line.strip())
                 else:
                     self.process = None; self.refresh(); self.done(line.returncode == 0)
         except queue.Empty: pass
