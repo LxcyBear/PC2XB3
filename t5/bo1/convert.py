@@ -7,6 +7,7 @@ import struct
 import zlib
 from dataclasses import replace
 from . import scripts as gsc
+from . import xanim
 from .fields import convert, plan, native_scripts, known, flat
 from .graph import Ref, Span, require
 
@@ -86,6 +87,15 @@ class Encoder:
                 struct.pack_into('>H', d, i+o, n(v))
         return replace(s, data=d)
 
+    def xanim(self, s):
+        require(s.count == 1, ('xanim array', s))
+        kids = {r.at: r.target for r in s.refs if r.at is not None and r.target.data is not None and r.at >= 64}
+        head, new = xanim.convert(bytes(s.data), {o: bytes(k.data) for o, k in kids.items()}, self.sid(s.owner.zone))
+        for o, d in new.items():
+            k = kids[o]
+            self.overrides[k] = replace(k, typ='ScriptString' if o == xanim.NAMES else k.typ, data=d, size=len(d), count=len(d) // k.width)
+        return replace(s, data=head)
+
     def pc(self, s):
         t, b = s.typ, s.data
         if t in BYTES: return s
@@ -94,6 +104,7 @@ class Encoder:
         if b is None:                   # run-time storage, cleared by the loader
             w = XSIZE.get(t) or (plan(t)[1] if known('pc', t) else s.width)
             return replace(s, width=w, size=w*s.count, align=RUNTIME_ALIGN.get(t, s.align))
+        if t == 'XAnimParts': return self.xanim(s)
         a, w, ops, ptr = plan(t)
         require(a == s.width, ('record width', s, a))
         refs = []
