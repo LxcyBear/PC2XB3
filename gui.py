@@ -4,7 +4,7 @@ import base64, io, json, os, queue, subprocess, sys, threading, tkinter as tk
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 from PIL import Image, ImageDraw
-import pc2xb3, updater
+import folders, pc2xb3, updater
 
 ROOT = pc2xb3.ROOT
 CLI = [str(ROOT/('pc2xb3-cli' + pc2xb3.EXE))] if pc2xb3.FROZEN else [sys.executable, '-u', str(ROOT/'pc2xb3.py')]
@@ -64,9 +64,9 @@ class App(tk.Tk):
         self.add = ttk.Button(bar, text='Add maps...', command=self.add_maps); self.add.pack(side='left')
         ttk.Button(bar, text='Remove', command=self.remove).pack(side='left', padx=6)
         ttk.Button(bar, text='Open Converted Folder', command=self.open_output).pack(side='right')
-        self.list = ttk.Treeview(box, columns=('state',), height=4, selectmode='extended')
-        self.list.heading('#0', text='Map', anchor='w'); self.list.heading('state', text='Status', anchor='w')
-        self.list.column('#0', width=380); self.list.column('state', width=240)
+        self.list = ttk.Treeview(box, columns=('type', 'state'), height=4, selectmode='extended')
+        self.list.heading('#0', text='Map', anchor='w'); self.list.heading('type', text='Type', anchor='w'); self.list.heading('state', text='Status', anchor='w')
+        self.list.column('#0', width=380); self.list.column('type', width=70, stretch=False); self.list.column('state', width=170)
         self.force = tk.BooleanVar()
         ttk.Checkbutton(box, text='Convert Incompatible Maps Anyways', variable=self.force).pack(side='bottom', anchor='w', padx=8, pady=6)
         self.list.pack(fill='both', expand=True, padx=8)
@@ -197,16 +197,16 @@ class App(tk.Tk):
         self.check()
 
     def add_maps(self):
-        path = filedialog.askdirectory(title='A mod folder, or a folder with several of them')
-        if not path: return
-        found = pc2xb3.maps_in(os.path.normpath(path))
-        if not found: messagebox.showinfo('PC2XB3', 'No map .ff file was found in that folder.\n\nInstall or unpack the PC map first, then choose its mod folder.'); return
+        paths = folders.choose(self, 'Map folders, or folders with several of them')
+        if not paths: return
+        found = [f for p in paths for f in pc2xb3.maps_in(os.path.normpath(p))]
+        if not found: messagebox.showinfo('PC2XB3', 'No map .ff file was found in those folders.\n\nInstall or unpack the PC map first, then choose its mod folder.'); return
         for f in found:
             if f not in self.maps.values():
                 title = pc2xb3.arena_title(f.parent, f.stem)
-                item = self.list.insert('', 'end', text=f.stem if title == f.stem else f'{title} ({f.stem})', values=('Standing By',))
+                item = self.list.insert('', 'end', text=f.stem if title == f.stem else f'{title} ({f.stem})', values=(pc2xb3.map_type(f), 'Standing By'))
                 self.maps[item] = f; self.rate(item)
-                self.print(f'{self.list.item(item, "text")}: ', self.sizes[item][0])
+                self.print(f'{self.list.item(item, "text")} [{pc2xb3.map_type(f)}]: ', self.sizes[item][0])
         self.refresh()
 
     def remove(self):

@@ -46,8 +46,29 @@ def run(*command, quiet=False):
         if line.startswith('> '): print('  ' + line[2:], end='', flush=True)
         elif not quiet: print('  ' + line, end='', flush=True)
     if process.wait():
-        if quiet: print(''.join(lines)[-3000:])
+        if quiet:
+            log = ROOT/'.cache'/'last-error.txt'; log.parent.mkdir(exist_ok=True); log.write_text(''.join(lines), 'utf8')
+            for line in summary(lines): print('  ' + line, flush=True)
+            print(f'  The whole error is in {log}', flush=True)
         stop(f'{name_of(command)} failed ({process.returncode})')
+
+
+def summary(lines):
+    """A few readable lines for a failed tool, instead of its traceback."""
+    import re
+    error = next((l.strip() for l in reversed(lines) if re.match(r'\s*\w*(Error|Exception)\b.*:', l) and not l.lstrip().startswith(('System.', 'Unhandled'))), '')
+    if not error: return [next((l.strip() for l in reversed(lines) if l.strip()), 'no output')[:200]]
+    what = re.search(r"<[^:>]+:(\w+) ([^>]+)>", error)
+    reasons = re.findall(r"'([^']+ needs [^']+)': \[([^\]]*)\]", error)
+    if what and reasons:
+        out = [f'Could not convert {what[1]} {what[2]}, which the map needs:']
+        for reason, users in reasons[:4]:
+            first = users.split(',')[0].strip(" '")
+            words = reason.split(' needs ', 1)
+            out.append(f'{words[0]} {first} needs {words[1]}' if first else reason)
+        return out
+    kind, _, text = error.partition(':')
+    return [f'{kind.strip()}: {text.strip()[:240]}']
 
 
 def name_of(command):
@@ -217,10 +238,32 @@ def maps_in(path):
     if path.is_file(): return [path]
     found = []
     for folder in [path, *sorted(p for p in path.iterdir() if p.is_dir())]:
-        for f in sorted(folder.glob('*.ff')):
-            n = f.stem.lower()
-            if n not in ('mod', 'patch', 'common') and not n.endswith(('_load', '_patch')) and not n.startswith('localized_'): found.append(f)
+        candidates = [f for f in sorted(folder.glob('*.ff')) if f.stem.lower() not in ('mod', 'patch', 'common')
+                      and not f.stem.lower().endswith(('_load', '_patch')) and not f.stem.lower().startswith(('localized_', 'ugxm_'))]
+        # The zombie maps the author lists in mod.arena. Others in the folder are not played on their own: UGX Mod's
+        # ugxm_customize_room is a lobby its menu loads first, and some authors leave older builds of their map.
+        listed = arena_maps(folder)
+        chosen = [f for f in candidates if f.stem.lower() in listed]
+        found += chosen or candidates
     return found
+
+
+def map_type(f):
+    """UGX for maps made with UGX Mod (its scripts, guns or lobby are in the folder), Normal otherwise."""
+    folder = Path(f).parent
+    if any(p.name.lower().startswith(('ugx_mod', 'ugxm_')) for p in folder.iterdir()): return 'UGX'
+    return 'Normal'
+
+
+def arena_maps(folder):
+    """Names of the zombie maps in a mod folder's .arena files, in lower case."""
+    import re
+    maps = set()
+    for f in sorted(folder.glob('*.arena')):
+        for block in re.findall(r'\{(.*?)\}', f.read_text('latin1'), re.S):
+            field = {k.lower(): v for k, v in re.findall(r'^\s*"?(\w+)"?\s+"(.*?)"', block, re.M)}
+            if 'zom' in field.get('gametype', '').split() and field.get('map'): maps.add(field['map'].lower())
+    return maps
 
 
 # Map sizes in MB after the converter has made textures smaller. 181 ran on a real console and 240 ran out of memory.

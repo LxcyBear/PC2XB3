@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Add maps** can pick several map folders at once
+- The map list has a **Type** column: **UGX** for maps made with UGX Mod, **Normal** for the rest
+- Only the maps are listed. UGX Mod's lobby level and old builds an author left in the folder are not, when the folder's `mod.arena` names the map
+- When a conversion fails, the console shows a short summary of what could not be converted. The whole error is in `.cache/last-error.txt`
 - The map list's status only shows **Standing By** or **Converting**. Each step, and whether a map was done, failed or skipped, is in the console
 
 ## 0.1.0-beta.4
