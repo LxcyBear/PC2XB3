@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- The **Convert** button is always visible. On small screens, or with Windows display scaling above 100%, the window was taller than the screen and the button was cut off
+- The window opens at a size that fits the screen and can be made smaller
+
 ## 0.1.0-beta.3
 
 - The window has a console. At startup it shows the version and checks everything needed to convert maps

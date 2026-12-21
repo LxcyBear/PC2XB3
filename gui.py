@@ -33,10 +33,19 @@ def icon(kind):
 class App(tk.Tk):
     def __init__(self):
         super().__init__()
-        self.title('PC2XB3 ' + pc2xb3.VERSION); self.geometry('820x720'); self.minsize(680, 600)
+        self.title('PC2XB3 ' + pc2xb3.VERSION)
+        # Fit the screen: small laptop screens and display scaling above 100% left the Convert button off screen.
+        width, height = min(820, self.winfo_screenwidth() - 40), min(720, self.winfo_screenheight() - 100)
+        self.geometry(f'{width}x{height}+{max(0, (self.winfo_screenwidth() - width) // 2)}+{max(0, (self.winfo_screenheight() - height - 60) // 2)}')
+        self.minsize(560, 420)
         self.lines = queue.Queue(); self.process = None; self.maps = {}; self.stopped = False; self.updating = False
         self.sizes = {}; self.tip = self.tipped = None; self.icons = {k: icon(k) for k in ('OK', 'WARNING', 'TOO LARGE')}
         pad = dict(padx=12, pady=6)
+        # Packed first, at the bottom: when the window is short the console shrinks, never the Convert bar.
+        foot = ttk.Frame(self); foot.pack(side='bottom', fill='x', **pad)
+        self.status = ttk.Label(foot, text=''); self.status.pack(side='left')
+        self.go = ttk.Button(foot, text='Convert', command=self.run_convert); self.go.pack(side='right')
+        self.busy = ttk.Progressbar(foot, mode='indeterminate', length=160)
         self.setup = ttk.LabelFrame(self, text=' Prerequisite Setup '); self.setup.pack(fill='x', **pad)
         self.paths = {}
         for row, (key, label, hint) in enumerate(FOLDERS):
@@ -55,7 +64,7 @@ class App(tk.Tk):
         self.add = ttk.Button(bar, text='Add maps...', command=self.add_maps); self.add.pack(side='left')
         ttk.Button(bar, text='Remove', command=self.remove).pack(side='left', padx=6)
         ttk.Button(bar, text='Open Converted Folder', command=self.open_output).pack(side='right')
-        self.list = ttk.Treeview(box, columns=('state',), height=6, selectmode='extended')
+        self.list = ttk.Treeview(box, columns=('state',), height=4, selectmode='extended')
         self.list.heading('#0', text='Map', anchor='w'); self.list.heading('state', text='Status', anchor='w')
         self.list.column('#0', width=380); self.list.column('state', width=240)
         self.force = tk.BooleanVar()
@@ -64,16 +73,12 @@ class App(tk.Tk):
         self.list.bind('<Motion>', self.hover); self.list.bind('<Leave>', lambda _: self.hover())
 
         shell = ttk.LabelFrame(self, text=' Console '); shell.pack(fill='both', expand=True, **pad)
-        self.log = tk.Text(shell, height=13, state='disabled', wrap='word', font=('Consolas', 9), relief='flat', bg='#0c0c0c', fg='#cccccc',
+        self.log = tk.Text(shell, height=6, state='disabled', wrap='word', font=('Consolas', 9), relief='flat', bg='#0c0c0c', fg='#cccccc',
                            insertbackground='#cccccc', selectbackground='#264f78', padx=8, pady=6)
         bar = ttk.Scrollbar(shell, command=self.log.yview); self.log.config(yscrollcommand=bar.set)
         bar.pack(side='right', fill='y', pady=6, padx=(0, 8)); self.log.pack(fill='both', expand=True, padx=(8, 0), pady=6)
         for tag, colour in dict(name='#61afef', OK='#6ccb5f', WARNING='#e5c07b', MISSING='#f14c4c', DONE='#6ccb5f', STOPPED='#e5c07b', SKIPPED='#e5c07b', NEW='#6ccb5f', **{'TOO LARGE': '#f14c4c'}, FAILED='#f14c4c').items(): self.log.tag_config(tag, foreground=colour)
 
-        foot = ttk.Frame(self); foot.pack(fill='x', **pad)
-        self.status = ttk.Label(foot, text=''); self.status.pack(side='left')
-        self.go = ttk.Button(foot, text='Convert', command=self.run_convert); self.go.pack(side='right')
-        self.busy = ttk.Progressbar(foot, mode='indeterminate', length=160)
         self.protocol('WM_DELETE_WINDOW', self.close)
         self.load(); self.refresh(); self.after(100, self.poll)
         number, _, beta = pc2xb3.VERSION.partition('-beta.')
