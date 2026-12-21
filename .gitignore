@@ -16,3 +16,6 @@ __pycache__/
 build/
 dist/
 *.bik
+
+# Black Ops zone key: never committed
+t5-zone-key.txt
