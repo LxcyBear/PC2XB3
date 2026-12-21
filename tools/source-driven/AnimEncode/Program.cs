@@ -6,7 +6,9 @@ using var input = new BinaryReader(Console.OpenStandardInput());
 using var output = new BinaryWriter(Console.OpenStandardOutput());
 while (true)
 {
-    int count = input.ReadInt32();
+    // The converter closes the input when it is done or has stopped: end quietly, not with a stack trace that hides its error.
+    int count;
+    try { count = input.ReadInt32(); } catch (EndOfStreamException) { break; }
     if (count == 0) break;
     var names = new string[input.ReadInt32()];
     for (int i = 0; i < names.Length; i++) names[i] = Encoding.Latin1.GetString(input.ReadBytes(input.ReadInt32()));

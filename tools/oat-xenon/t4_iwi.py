@@ -46,6 +46,20 @@ def normal_blocks(buf):
 def power_of_two(blob, kind, flags, w, h):
     """Resample a single-level uncompressed image, as authors use for posters, to the next power of two."""
     from PIL import Image
+    import io
+    if kind in (11, 12, 13):
+        # A single compressed level, like a 720x720 DXT5 scope overlay. The result is stored uncompressed,
+        # so round down rather than up: it would cost four times the memory for no visible gain.
+        block = {11: 8, 12: 16, 13: 16}[kind]
+        require(flags & 2 and not flags & 4 and w % 4 == 0 and h % 4 == 0 and len(blob) == 28 + (w//4)*(h//4)*block,
+                "Unsupported IWI dimensions")
+        fourcc = {11: b"DXT1", 12: b"DXT3", 13: b"DXT5"}[kind]
+        dds = (b"DDS " + struct.pack("<7I", 124, 0x81007, h, w, (w//4)*(h//4)*block, 0, 1) + bytes(44) +
+               struct.pack("<2I4s5I", 32, 4, fourcc, 0, 0, 0, 0, 0) + struct.pack("<5I", 0x1000, 0, 0, 0, 0) + blob[28:])
+        size = tuple(1 << (n.bit_length() - 1) for n in (w, h))
+        pixels = Image.open(io.BytesIO(dds)).convert("RGBA").resize(size, Image.Resampling.LANCZOS).tobytes()
+        n = 28 + len(pixels)
+        return struct.pack("<4sBB3H4I", blob[:4], 1, flags, *size, 1, n, n, n, n) + pixels
     mode, pitch = {1: ("RGBA", 4), 2: ("RGB", 3)}.get(kind, (None, 0))
     require(mode and flags & 2 and not flags & 4 and len(blob) == 28 + w*h*pitch, "Unsupported IWI dimensions")
     size = tuple(1 << (n-1).bit_length() for n in (w, h))
@@ -68,7 +82,7 @@ def decode_iwi(blob, semantic):
     if w & (w-1) or h & (h-1):
         require(depth == 1, "Unsupported IWI shape")
         blob = power_of_two(blob, kind, flags, w, h)
-        w, h, depth, *bounds = struct.unpack_from("<3H4I", blob, 6)
+        kind, flags, w, h, depth, *bounds = struct.unpack_from("<BB3H4I", blob, 4)
     require(depth == 1 and not flags & 8 and (not flags & 4 or w == h), "Unsupported IWI shape")
     formats = {1: (ARGB, 1, 4), 2: (XRGB, 1, 3), 4: (L8, 1, 1), 11: (DXT1, 4, 8),
                12: (DXT3, 4, 16), 13: (DXN if semantic in (5, 14) else DXT5, 4, 16)}
@@ -105,6 +119,7 @@ def decode_iwi(blob, semantic):
             rgba[3::4] = bytes([255]) * (len(chunk) // 3)
             chunk = rgba
         logical.extend(chunk)
-    require(cursor == 28, "Extra IWI bytes")
+    # Some tools write one more 1x1 level than the size needs (seen on a Black Ops reflex sight). Skip exactly that.
+    require(cursor == 28 or cursor - 28 == faces * pitch, "Extra IWI bytes")
     # An IWI includes all levels. The resulting native image is self-contained.
     return w, h, fmt, levels, flags & ~16, bytes(logical)

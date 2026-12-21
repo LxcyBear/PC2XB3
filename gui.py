@@ -4,7 +4,7 @@ import base64, io, json, os, queue, subprocess, sys, threading, tkinter as tk
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 from PIL import Image, ImageDraw
-import folders, pc2xb3, updater
+import crash_report, folders, pc2xb3, updater
 
 ROOT = pc2xb3.ROOT
 CLI = [str(ROOT/('pc2xb3-cli' + pc2xb3.EXE))] if pc2xb3.FROZEN else [sys.executable, '-u', str(ROOT/'pc2xb3.py')]
@@ -39,6 +39,7 @@ class App(tk.Tk):
         self.geometry(f'{width}x{height}+{max(0, (self.winfo_screenwidth() - width) // 2)}+{max(0, (self.winfo_screenheight() - height - 60) // 2)}')
         self.minsize(560, 420)
         self.lines = queue.Queue(); self.process = None; self.maps = {}; self.converted = set(); self.stopped = False; self.updating = False
+        self.output = []; self.report_callback_exception = self.program_error
         self.sizes = {}; self.tip = self.tipped = None; self.icons = {k: icon(k) for k in ('OK', 'WARNING', 'TOO LARGE')}
         pad = dict(padx=12, pady=6)
         # Packed first, at the bottom: when the window is short the console shrinks, never the Convert bar.
@@ -241,6 +242,7 @@ class App(tk.Tk):
                 if ok: self.converted.add(done)
                 # The list only shows Standing By or Converting: how it went is in the console.
                 self.list.set(done, 'state', 'Standing By'); self.print(f'{self.list.item(done, "text")}: ', state.upper())
+                if state == 'Failed': self.offer_report('conversion', self.list.item(done, 'text'), list(self.output))
             if self.stopped or not todo:
                 if done:
                     good = sum(i in self.converted for i in self.maps)
@@ -264,7 +266,7 @@ class App(tk.Tk):
     def start(self, args, done, item=None):
         self.process = subprocess.Popen(CLI + args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding='utf8', errors='replace',
                                         env=dict(os.environ, PYTHONUTF8='1'), creationflags=0x08000000 if os.name == 'nt' else 0)
-        self.done, self.item = done, item; self.refresh(); self.say('Working. This takes a few minutes')
+        self.done, self.item, self.output = done, item, []; self.refresh(); self.say('Working. This takes a few minutes')
         def read(p):
             for line in p.stdout: self.lines.put(line)
             p.wait(); self.lines.put(p)
@@ -274,13 +276,55 @@ class App(tk.Tk):
         try:
             while True:
                 line = self.lines.get_nowait()
-                if isinstance(line, tuple): getattr(self, {'update': 'found_update', 'downloaded': 'downloaded', 'progress': 'progress'}[line[0]])(line[1])
+                if isinstance(line, tuple): getattr(self, {'update': 'found_update', 'downloaded': 'downloaded', 'progress': 'progress', 'reported': 'reported'}[line[0]])(line[1])
                 elif isinstance(line, str):
+                    self.output.append(line)
                     if line.strip() and not line.startswith('  size warning:'): self.print(line.rstrip())
                 else:
                     self.process = None; self.refresh(); self.done(line.returncode == 0)
         except queue.Empty: pass
         self.after(100, self.poll)
+
+    # ---- crash reports
+    def program_error(self, kind, value, trace):
+        import traceback
+        text = ''.join(traceback.format_exception(kind, value, trace))
+        self.print('Something went wrong in PC2XB3: ', 'FAILED', f'{kind.__name__}: {value}'[:160])
+        self.offer_report('program', 'PC2XB3 window', [], text)
+
+    def offer_report(self, kind, what, console, error=None):
+        """Ask before sending anything. The user sees exactly what would be sent."""
+        if not crash_report.asking(): return
+        title, body = crash_report.build(kind, what, console, error)
+        sig = crash_report.signature(body)
+        if crash_report.seen(sig): return
+        win = tk.Toplevel(self); win.title('PC2XB3: share this crash report?'); win.transient(self); win.geometry('640x480')
+        ttk.Label(win, text=f'{what} did not work. You can send this report to the PC2XB3 project on GitHub so it can be fixed.\n'
+                            'Your Windows user name, folder paths and email addresses have been removed. This is everything that would be sent:',
+                  wraplength=600, justify='left').pack(fill='x', padx=12, pady=(12, 6))
+        text = tk.Text(win, wrap='word', font=('Consolas', 9), height=16); text.insert('1.0', title + '\n\n' + body); text.config(state='disabled')
+        text.pack(fill='both', expand=True, padx=12)
+        never = tk.BooleanVar()
+        bar = ttk.Frame(win); bar.pack(fill='x', padx=12, pady=10)
+        ttk.Checkbutton(bar, text="Don't ask again", variable=never).pack(side='left')
+        def close(share):
+            if never.get(): crash_report.stop_asking()
+            crash_report.remember(sig); win.destroy()
+            if not share: return
+            self.print('Sending the crash report...')
+            def work():
+                try: self.lines.put(('reported', crash_report.send(title, body, clip=lambda t: self.after(0, lambda: (self.clipboard_clear(), self.clipboard_append(t))))))
+                except Exception as e: self.lines.put(('reported', ('failed', str(e))))
+            threading.Thread(target=work, daemon=True).start()
+        ttk.Button(bar, text='Share on GitHub', command=lambda: close(True)).pack(side='right')
+        ttk.Button(bar, text="Don't share", command=lambda: close(False)).pack(side='right', padx=6)
+        win.protocol('WM_DELETE_WINDOW', lambda: close(False))
+
+    def reported(self, result):
+        how, detail = result
+        if how == 'posted': self.print('Crash report posted: ', 'DONE', detail)
+        elif how == 'browser': self.print('Crash report opened in your browser. ', 'NEW', detail)
+        else: self.print('The crash report could not be sent: ', 'FAILED', detail[:160])
 
 
 if __name__ == '__main__':

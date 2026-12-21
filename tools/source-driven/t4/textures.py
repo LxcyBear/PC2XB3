@@ -8,7 +8,7 @@ from PIL import Image
 from .graph import Span, Ref, require, sha
 from .writer import store
 from .helpers import helper
-from t4_iwi import decode_iwi, ARGB, L8, DXT1, DXT3, DXT5, DXN
+from t4_iwi import decode_iwi, ARGB, L8, DXT1, DXT3, DXT5, DXN, XRGB
 
 def halve(linear,w,h,fmt):
     """The next smaller level of an image its author saved without any: each 2x2 block averaged."""
@@ -61,15 +61,16 @@ class TextureSource:
         self.proc.stdin.close()
         require(self.proc.wait()==0,'texture encoder')
 
-    def trim(self,a):
-        '''Encode a again without its largest level, or None if it has no smaller ones.'''
-        if a.zone.xenon: return self.stock(a)
+    def trim(self,a,low=False):
+        '''Encode a again without its largest level, or None if it has no smaller ones. low allows half the usual
+        smallest size, for maps that would not fit the console otherwise.'''
+        if a.zone.xenon: return self.stock(a,low)
         _,source,drop=self.made[a.header]
         ld=a.header.child(4)
         if a.header.data[0]==5 or struct.unpack('<BB3HII',ld.data)[6]: return None
-        return self.encode(a,source,drop+1,stream=a.header in self.hi,floor=128)     # still streamed, one level smaller
+        return self.encode(a,source,drop+1,stream=a.header in self.hi,floor=128,low=low)     # still streamed, one level smaller
 
-    def stock(self,a):
+    def stock(self,a,low=False):
         '''A retail console image without its largest level. Levels follow each other in the pixel data and
         small ones keep their packing, so the rest is the same texture at half the size.'''
         h=self.made.get(a.header) or a.header
@@ -77,7 +78,7 @@ class TextureSource:
         if struct.unpack_from('>I',d)[0]!=3 or not {4,24,36}<=set(at): return None
         levels,flags,w,hh,depth,fmt,_=struct.unpack('>BB3HII',at[4].data[:16])
         pixels=at[24].data
-        if levels<2 or depth!=1 or min(w,hh)<=(128 if d[8]==2 else 64) or pixels is None: return None
+        if levels<2 or depth!=1 or min(w,hh)<=(128 if d[8]==2 else 64)>>low or pixels is None: return None
         if levels!=max(w,hh).bit_length(): return None
         edge,size={ARGB:(1,4),L8:(1,1),DXT1:(4,8),DXT3:(4,16),DXT5:(4,16),DXN:(4,16)}.get(fmt,(0,0))
         if not edge: return None
@@ -113,7 +114,7 @@ class TextureSource:
         require(nt==52 and len(encoded)==12+nt+np,a)
         return base,encoded[12:12+nt],encoded[12+nt:]
 
-    def encode(self,a,source=None,drop=0,stream=True,floor=256):
+    def encode(self,a,source=None,drop=0,stream=True,floor=256,low=False):
         b=a.header.data
         semantic=b[11]
         ld=a.header.child(4)
@@ -135,8 +136,8 @@ class TextureSource:
                 linear=halve(linear,w,h,fmt)
                 if linear is None: return None
                 w//=2; h//=2; continue
-            if levels<2 or min(w,h)<=(128 if semantic==2 else 64): return None
-            edge=1 if fmt in (ARGB,L8) else 4
+            if levels<2 or min(w,h)<=(128 if semantic==2 else 64)>>low: return None
+            edge=1 if fmt in (ARGB,XRGB,L8) else 4     # uncompressed: one pixel per unit, not 4x4 blocks
             top=len(linear); sizes=[max(1,(w>>n)//edge)*max(1,(h>>n)//edge) for n in range(levels)]
             require(top%sum(sizes)==0,(a,w,h,fmt,levels,top))
             linear=linear[top//sum(sizes)*sizes[0]:]; w//=2; h//=2; levels-=1

@@ -5,7 +5,9 @@ using var input = new BinaryReader(Console.OpenStandardInput());
 using var output = new BinaryWriter(Console.OpenStandardOutput());
 while (true)
 {
-    int count = input.ReadInt32();
+    // The converter closes the input when it is done or has stopped: end quietly, not with a stack trace that hides its error.
+    int count;
+    try { count = input.ReadInt32(); } catch (EndOfStreamException) { break; }
     if (count == 0) break;
     if (count < 0 || count > (128 << 20)) throw new InvalidDataException();
     int w = input.ReadInt32(), h = input.ReadInt32();

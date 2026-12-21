@@ -74,9 +74,9 @@ Every build leaves a `report.json` in `.cache/maps/<map>/<version>/`. It lists w
 
 ## Memory
 
-The console has 512 MB, shared by the game, the map and everything on screen. Maps of up to 181 MB have run on a real console, and maps of 240 MB and more ran out of memory. Xenia accepts both, so a map that runs in Xenia can still be too big for the console.
+The console has 512 MB, shared by the game, the map and everything on screen. Maps of up to 207 MB have run on a real console, and maps of 226 MB and more ran out of memory. Xenia accepts both, so a map that runs in Xenia can still be too big for the console.
 
-The converter scales down the largest textures until the map fits the limit. It uses the author's own smaller versions when they exist, and averages the original pixels when they don't. Models, sounds and the world can't be made smaller, so some maps stay above the limit. Maps of 182 to 239 MB are converted with a warning. Maps of 240 MB and more are only converted with `--allow-too-large` or the checkbox.
+The converter scales down the largest textures until the map fits the limit. It uses the author's own smaller versions when they exist, and averages the original pixels when they don't. Models, sounds and the world can't be made smaller, so some maps stay above the limit. Maps of 208 to 225 MB are converted with a warning, and their sounds longer than about two seconds are streamed instead of held in memory. Maps of 226 MB and more are only converted with `--allow-too-large` or the checkbox.
 
 Before a map is converted, its size is estimated from its files, accurate to about 25 MB. After a conversion, the icon shows the measured size.
 

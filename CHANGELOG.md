@@ -15,6 +15,12 @@
 - UGX Mod 1.0 and 1.1 maps skip the host's game mode vote and play Classic
 - Skyboxes taken from multiplayer maps get their real textures (read from the Xbox game's signed multiplayer zones) instead of plain grey, which also fixes the heavy lag facing Super Mario 64's castle
 - Black Ops perk packs' Mule Kick lets you carry a third gun
+- When a conversion fails or PC2XB3 runs into an error, it offers to send a crash report to GitHub. You see the whole report first, with your Windows user name, folder paths and email addresses removed. With the GitHub CLI signed in it is posted for you; otherwise GitHub's new issue page opens filled in. Each crash is offered once, and **Don't ask again** turns the offer off
+- Textures that are not a power of two in size and compressed (a 720×720 scope overlay), and textures with one extra small mip level, convert instead of failing, and the weapons that use them are no longer left out
+- Maps of up to 207 MB are known to run on a real console (Christmas at the Mall at 205, TMG Alcatraz at 207), so maps between 182 and 207 MB no longer get a size warning. 226 MB ran out of memory (TMG Alcatraz before the change below), so that is now the size counted as too large
+- Maps over 207 MB stream their sounds longer than about two seconds instead of holding them in memory. Gunshots, footsteps and other short sounds stay in memory
+- Maps still over 207 MB after the usual texture shrinking let their largest textures go one size smaller (64 pixels for colour, 32 for the rest) until they fit. TMG Alcatraz went from 226 MB, out of memory, to 207 MB, which runs. Maps that already fit are not touched
+- The texture and animation helpers end quietly when a conversion stops, instead of printing errors that hid the real one
 - Images a map adds to its HUD menu (Super Mario 64's ammo backdrop) are drawn on the console
 
 ## 0.1.0-beta.4

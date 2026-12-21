@@ -90,7 +90,7 @@ class Prerequisites(unittest.TestCase):
 class Sizes(unittest.TestCase):
     def test_ratings(self):
         with tempfile.TemporaryDirectory() as d:
-            for mb, rating in ((100, 'OK'), (170, 'WARNING'), (400, 'TOO LARGE')):
+            for mb, rating in ((100, 'OK'), (220, 'WARNING'), (400, 'TOO LARGE')):
                 f = Path(d)/f'map{mb}.ff'; f.write_bytes(b'IWffu100' + bytes(4) + __import__('zlib').compress(struct.pack('<I', mb << 20) + bytes(100)))
                 self.assertAlmostEqual(pc2xb3.unpacked(f), mb)
                 self.assertEqual(pc2xb3.size_rating(f)[0], rating, mb)

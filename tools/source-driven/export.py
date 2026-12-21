@@ -16,7 +16,7 @@ import json
 report=src.parent/'report.json'
 if report.exists():
     r=json.loads(report.read_text()); mb=(r['zone'][0]+(r['patch'][0] if r['patch'] else 0))/2**20
-    if mb>181: print(f"  size warning: {name} needs {mb:.0f} MB, more than has run on a real console (181)" + (". 240 MB ran out of memory" if mb>=240 else ""))
+    if mb>207: print(f"  size warning: {name} needs {mb:.0f} MB, more than has run on a real console (207)" + (". 226 MB ran out of memory" if mb>=226 else ""))
 new=final/('.incoming-'+name)/name
 if new.parent.exists(): shutil.rmtree(new.parent)       # left by a run that was stopped
 def preview_size():

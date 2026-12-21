@@ -279,8 +279,12 @@ def arena_maps(folder):
     return maps
 
 
-# Map sizes in MB after the converter has made textures smaller. 181 ran on a real console and 240 ran out of memory.
-PROVEN, TOO_LARGE = 181, 240
+# Map sizes in MB after the converter has made textures smaller. 207 ran on a real console (TMG Alcatraz, after
+# extra texture shrinking) and 226 ran out of memory (the same map before it).
+PROVEN, TOO_LARGE = 207, 226
+# Above PROVEN, sounds longer than about two seconds stream instead of staying in memory. Short ones (gunshots,
+# footsteps) stay loaded so they play at once.
+TIGHT_STREAM_KB = 192
 
 
 def unpacked(f):
@@ -376,7 +380,7 @@ def convert_one(args, source):
     paths = settings(); source = source.resolve(); name = source.stem
     if not source.is_file() or source.suffix.lower() != '.ff': stop(f'{source} is not a fast file')
     if name.endswith(('_load', '_patch')) or name == 'mod' or name.startswith('localized_'): stop('pass the main map fast file')
-    rating, why, _ = size_rating(source)
+    rating, why, size, _ = size_check(source)
     if rating == 'TOO LARGE' and not args.allow_too_large: stop(f'{name} was skipped. {why} Use --allow-too-large to convert it anyway')
     if rating != 'OK': print('  size warning: ' + why, flush=True)
     folder = source.parent
@@ -389,7 +393,7 @@ def convert_one(args, source):
     print(f'converting {title}', flush=True)
     if missing_encoders(): print(NO_SOUND, flush=True)
     script(TOOLS/'build_map.py', source, f'v{n}', '--title', title, '--main', paths['pc']/'main', '--xbox', paths['xbox'],
-        '--codxe-patch', paths['codxe_patch'], '--budget', args.budget, *(['--allow-too-large'] if args.allow_too_large else []), '--reverb', args.reverb, *(['--extra', *[e.resolve() for e in args.extra]] if args.extra else []), quiet=True)
+        '--codxe-patch', paths['codxe_patch'], '--budget', args.budget, *(['--stream-above', TIGHT_STREAM_KB] if size > PROVEN else []), *(['--allow-too-large'] if args.allow_too_large else []), '--reverb', args.reverb, *(['--extra', *[e.resolve() for e in args.extra]] if args.extra else []), quiet=True)
     work = builds/f'v{n}'; report = json.loads((work/'report.json').read_text())
     for kind, items in {**report['failed'], **{'not found: '+k: v for k, v in report['missing'].items()}}.items(): print(f'  {kind}: {", ".join(map(str, items[:6]))}')
     if report['failed']: stop(f'the map did not convert completely. See {work/"report.json"}')
@@ -427,7 +431,7 @@ c.add_argument('map', type=Path, nargs='+', help="a mod folder, a folder of mod 
 c.add_argument('--title'); c.add_argument('--author', default=''); c.add_argument('--map-version', default=''); c.add_argument('--description', default='')
 c.add_argument('--preview', type=Path, help='image for the map list'); c.add_argument('--crop', help='x,y,w,h of the preview')
 c.add_argument('--extra', type=Path, nargs='*', default=[], help='more fast files the mod loads')
-c.add_argument('--budget', type=int, default=178, help='memory limit in MB. 181 is proven on a real console')
+c.add_argument('--budget', type=int, default=178, help='memory limit in MB. 207 is proven on a real console')
 c.add_argument('--allow-too-large', action='store_true', help='also convert maps that are too large for a real console')
 c.add_argument('--reverb', choices=('auto', 'keep'), default='auto', help='auto removes echo that was copied unchanged from a stock map')
 c.add_argument('--out', type=Path, default=ROOT/'output')

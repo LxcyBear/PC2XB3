@@ -17,6 +17,7 @@ from t4.sounds import Audio, stem, name_hash, stream_hash, text
 from map_listing import listing
 from inventory import names
 
+PROVEN=207     # MB: the largest map that has run on a real console (TMG Alcatraz)
 LONG_SOUND=1<<20; SOUND_POOL=1600; SOUND_SPARE=64     # over ~10 s of audio streams from the pak; room for the stock zones loaded later
 RUMBLES=('damage_heavy','damage_light','grenade_rumble','artillery_rumble','explosion_generic','barrel_explosion','tank_rumble','tank_fire','defaultweapon_fire','defaultweapon_melee')
 ZONES=Path('.cache/zones'); INDEX={os.path.normcase(k):v for k,v in json.loads((ZONES/'index.json').read_text()).items()}
@@ -371,7 +372,9 @@ class Build:
             own={a.name:len(a.header.child(4).data) for a in self.pc.assets if a.kind==11 and not a.external
                  and any(r.at==4 for r in a.header.refs) and (11,a.name) not in self.g}
             stock=len({n for (k,n) in self.g if k==11})
-            long=[n for n,size in own.items() if size>LONG_SOUND]
+            # A map over the console's proven size streams more: everything but short sounds (--stream-above).
+            limit=self.args.stream_above<<10 if self.args.stream_above else LONG_SOUND
+            long=[n for n,size in own.items() if size>limit]
             rest=sorted((n for n in own if n not in long),key=lambda n:-own[n])
             over=max(0,stock+len(own)-len(long)-(SOUND_POOL-SOUND_SPARE))
             self._stream=set(long)|set(rest[:over])
@@ -729,7 +732,7 @@ def build(args):
             for r in enc.encode(s).refs:
                 if isinstance(r.target,Span): walk(r.target)
         walk(a.header)
-    # The console has 512 MB for everything. A 181 MB map ran on a real one and 240 MB did not, so leave out the
+    # The console has 512 MB for everything. A 207 MB map ran on a real one and 226 MB did not, so leave out the
     # largest levels of the author's biggest textures until the map fits. Normal and gloss maps go first.
     def weight(a):
         e=enc.overrides.get(a.header); seen=set()
@@ -753,8 +756,20 @@ def build(args):
         if e is None: continue
         enc.overrides[a.header]=e; new=weight(a); total-=old-new; trimmed[n]=trimmed.get(n,0)+1
         heapq.heappush(pool,(-new*(1 if a.header.data[8 if a.zone.xenon else 11]==2 else 2),n,a))
-    # 181 MB ran on a real console and 240 MB ran out of memory. In between it may work, so it is only a warning.
-    if total>=240<<20 and not args.allow_too_large: failed['too large for a real console'].append(f'{total>>20} MB')
+    # Still over what has run on a real console: the largest textures may go one size below the usual smallest
+    # (64 pixels for colour, 32 for the rest) until the map fits. Maps that already fit never get here.
+    low=0
+    if total>PROVEN<<20:
+        pool=[(-weight(a)*(1 if a.header.data[8 if a.zone.xenon else 11]==2 else 2),a.name,a) for a in order if a.kind==9 and not a.external and (a.zone.xenon or a.header in b.tex.made and a.header in enc.overrides)]
+        heapq.heapify(pool)
+        while pool and total>PROVEN<<20:
+            _,n,a=heapq.heappop(pool); old=weight(a); e=b.tex.trim(a,low=True)
+            if e is None: continue
+            enc.overrides[a.header]=e; new=weight(a); total-=old-new; trimmed[n]=trimmed.get(n,0)+1; low+=1
+            heapq.heappush(pool,(-new*(1 if a.header.data[8 if a.zone.xenon else 11]==2 else 2),n,a))
+        if low: print(f'  {low} texture levels below the usual smallest size, so the map fits ({total>>20} MB)',flush=True)
+    # 207 MB ran on a real console and 226 MB ran out of memory. In between it may work, so it is only a warning.
+    if total>=226<<20 and not args.allow_too_large: failed['too large for a real console'].append(f'{total>>20} MB')
     def emit(items,path,table):
         w=Writer(enc.encode,resolve); data=w.finish(items,table)
         store(path,fastfile(data,args.level))
@@ -784,7 +799,7 @@ def build(args):
     report=dict(map=name,zone=info,patch=pinfo,patchFiles=[a.name for a in patch],sources=[dict(name=z.path.name,**{k:z.info[k] for k in('source',)}) for z in b.sources],
         sha256=sha((out/name/(name+'.ff')).read_bytes()),
         kinds={k:dict(collections.Counter(b.why.get(a.identity,'stub') if not a.external else 'stub' for a in order if KINDS[a.kind]==k)) for k in sorted({KINDS[a.kind] for a in order})},
-        budget=dict(limit=args.budget,before=full>>20,after=total>>20,trimmed=len(trimmed),levels=dict(collections.Counter(trimmed.values()))),
+        budget=dict(limit=args.budget,before=full>>20,after=total>>20,trimmed=len(trimmed),levels=dict(collections.Counter(trimmed.values())),belowUsualSmallest=low),
         megabytes={k:round(v/2**20,1) for k,v in size.most_common(12)},
         missing={k:sorted(v) for k,v in b.missing.items()},failed=failed,modified=b.modified,substitutedImages=b.sub,stateFixes=b.stateFix,platformEdits=b.edits,missingScripts=sorted(lost),looseScripts=b.looseFiles,archiveScripts=b.newer,textureTree=getattr(enc,'streams',None),fromPcCommon=extra,streams=count,highmip=hi,streamedLoaded=sorted(b.streamedLoaded),badSounds=b.audio.failed,
         droppedModels=sorted(enc.dropped),skippedMenus=sum(c.kind in SKIP for c,_ in want),seconds=round(time.time()-b.t0))
@@ -803,7 +818,8 @@ if __name__=='__main__':
     p.add_argument('--codxe-patch',type=Path,required=True,help='_codxe/zone/patch.ff')
     p.add_argument('--extra',type=Path,nargs='*',default=[]); p.add_argument('--level',type=int,default=2); p.add_argument('--debug',action='store_true')
     p.add_argument('--reverb',choices=('auto','keep'),default='auto',help='auto removes reverb copied unchanged from a stock map')
-    p.add_argument('--allow-too-large',action='store_true',help='write maps of 240 MB and more, which run out of memory on a real console')
-    p.add_argument('--budget',type=int,default=178,help='largest map size in MB. 181 ran on a real console, 240 did not; Xenia accepts both')
+    p.add_argument('--allow-too-large',action='store_true',help='write maps of 226 MB and more, which run out of memory on a real console')
+    p.add_argument('--stream-above',type=int,default=0,help='stream every map sound larger than this many KB (default: only sounds over about 10 seconds)')
+    p.add_argument('--budget',type=int,default=178,help='largest map size in MB. 207 ran on a real console, 226 did not; Xenia accepts both')
     r=build(p.parse_args())
     print(json.dumps({k:(v if k not in('missing','failed','modified','patchFiles') else {a:len(c) for a,c in v.items()} if isinstance(v,dict) else len(v)) for k,v in r.items() if k!='sources'})[:2600])
