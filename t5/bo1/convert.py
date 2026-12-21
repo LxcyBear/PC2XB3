@@ -8,6 +8,7 @@ import zlib
 from dataclasses import replace
 from . import scripts as gsc
 from . import xanim
+from . import materials
 from .fields import convert, plan, native_scripts, known, flat
 from .graph import Ref, Span, require
 
@@ -96,6 +97,22 @@ class Encoder:
             self.overrides[k] = replace(k, typ='ScriptString' if o == xanim.NAMES else k.typ, data=d, size=len(d), count=len(d) // k.width)
         return replace(s, data=head)
 
+    def material(self, s, absent=()):
+        head, order = materials.header(bytes(s.data), absent)
+        refs = []
+        for r in s.refs:
+            if r.at is None: refs.append(r); continue
+            at = {176: 112, 180: 116, 184: 120, 188: 124}.get(r.at)
+            if at is None and r.at == 0: at = 0
+            require(at is not None, ('material pointer', r.at))
+            if r.at == 188:
+                if not order: continue
+                rows = bytes(r.target.data)
+                new = b''.join(bytes(swap(rows[8*e:8*e+8])) for e in order)
+                self.overrides[r.target] = replace(r.target, data=new, size=len(new), count=len(order))
+            refs.append(replace(r, at=at))
+        return replace(s, data=head, size=128, width=128, refs=refs)
+
     def pc(self, s):
         t, b = s.typ, s.data
         if t in BYTES: return s
@@ -105,6 +122,9 @@ class Encoder:
             w = XSIZE.get(t) or (plan(t)[1] if known('pc', t) else s.width)
             return replace(s, width=w, size=w*s.count, align=RUNTIME_ALIGN.get(t, s.align))
         if t == 'XAnimParts': return self.xanim(s)
+        if t == 'Material': return self.material(s)
+        if t in materials.TABLES:
+            return replace(s, data=bytes(swap(b, materials.TABLES[t])), align=16 if t == 'MaterialConstantDef' else s.align)
         a, w, ops, ptr = plan(t)
         require(a == s.width, ('record width', s, a))
         refs = []
