@@ -1,0 +1,89 @@
+"""Compare converted PC assets with the same assets in an Xbox 360 zone.
+
+python -m bo1.compare PC.ff PC.jsonl XBOX.zone XBOX.jsonl [kind ...]
+
+The stock zones hold the same assets on both platforms (common_zombie, for instance), so every difference
+between a converted PC record and the Xbox one points at a conversion rule still to write. Pointer fields are
+masked: their values are file offsets, which differ legitimately.
+"""
+import sys
+from collections import Counter, defaultdict
+from .graph import Zone, Asset, KINDS
+from .convert import Encoder
+from .fields import flat, known
+
+
+def field_at(typ, off):
+    if not known('xb', typ): return '?'
+    sz, al, leaves = flat('xb', typ)
+    off %= sz
+    for p, o, s, k in leaves:
+        if o <= off < o+s: return p or typ
+    return '?'
+
+
+def masked(data, refs):
+    if data is None: return None
+    d = bytearray(data)
+    for r in refs:
+        if r.at is not None: d[r.at:r.at+4] = b'\xff\xff\xff\xff'
+    return bytes(d)
+
+
+def compare(enc, pa, xa):
+    """None when every record matches, otherwise (record type, field, detail)."""
+    seen = set()
+    def walk(p, x):
+        if id(p) in seen: return None
+        seen.add(id(p))
+        try:
+            e = enc.encode(p)
+        except Exception as ex:
+            return (p.typ, 'error', str(ex)[:160])
+        same = {'std::int16_t': 'short', 'int16_t': 'short', 'std::uint16_t': 'unsigned short', 'uint16_t': 'unsigned short',
+                'std::uint8_t': 'unsigned char', 'uint8_t': 'unsigned char', 'std::int32_t': 'int', 'std::uint32_t': 'unsigned int'}
+        if same.get(e.typ, e.typ).rstrip('*') != same.get(x.typ, x.typ).rstrip('*'):
+            return (p.typ, 'type', f'{e.typ} vs {x.typ}')
+        a, b = masked(e.data, e.refs), masked(x.data, x.refs)
+        if (a is None) != (b is None) or e.size != x.size:
+            return (p.typ, 'size', f'{e.size} vs {x.size} (count {p.count}, width {e.width} vs {x.width})')
+        if a != b:
+            i = next(i for i in range(len(a)) if a[i] != b[i])
+            return (p.typ, field_at(x.typ, i), f'offset {i % max(1, x.width)} of {x.width}: {a[i:i+8].hex()} vs {b[i:i+8].hex()}')
+        er = [r for r in e.refs if not isinstance(r.target, Asset)]
+        xr = [r for r in x.refs if not isinstance(r.target, Asset)]
+        if len(er) != len(xr):
+            return (p.typ, 'refs', f'{len(er)} vs {len(xr)}: {[r.target.typ for r in er]} vs {[r.target.typ for r in xr]}'[:200])
+        for r1, r2 in zip(er, xr):
+            if r1.at != r2.at:
+                return (p.typ, 'ref position', f'{r1.at} vs {r2.at} ({r1.target.typ} / {r2.target.typ})')
+            bad = walk(r1.target, r2.target)
+            if bad: return bad
+        return None
+    return walk(pa.header, xa.header)
+
+
+def main(pc_ff, pc_lay, xb_zone, xb_lay, *kinds):
+    pc, xb = Zone(pc_ff, pc_lay), Zone(xb_zone, xb_lay)
+    enc = Encoder(list(xb.scripts))
+    ok = Counter(); bad = defaultdict(Counter); example = {}
+    for a in pc.assets:
+        kind = KINDS[a.kind]
+        if kinds and kind not in kinds: continue
+        x = xb.by_key.get(a.identity)
+        if x is None: continue
+        r = compare(enc, a, x)
+        if r is None: ok[kind] += 1
+        else:
+            bad[kind][r[:2]] += 1
+            example.setdefault((kind, r[:2]), (a.name, r[2]))
+    for kind in sorted(set(ok) | set(bad), key=lambda k: -(ok[k] + sum(bad[k].values()))):
+        n = sum(bad[kind].values())
+        print(f'{kind:16} match {ok[kind]:5}   differ {n:5}')
+        for (t, f), c in bad[kind].most_common(6):
+            name, detail = example[(kind, (t, f))]
+            print(f'     {c:5} x {t}.{f}   e.g. {name}: {detail}')
+
+
+if __name__ == '__main__':
+    main(*sys.argv[1:])

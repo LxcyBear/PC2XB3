@@ -1,0 +1,139 @@
+"""Black Ops PC asset graph to Xbox 360 records.
+
+Records whose layouts pair field by field (bo1.fields) convert generically. Platform-specific records get their
+own rule here as each is worked out against the stock zones, which hold the same assets on both platforms.
+"""
+import struct
+import zlib
+from dataclasses import replace
+from . import scripts as gsc
+from .fields import convert, plan, native_scripts, known, flat
+from .graph import Ref, Span, require
+
+
+def swap(data, pattern='w'):
+    """Byte-swap a buffer. Each letter is a four-byte group: w = word, h = two halves, l/t = low/high half only,
+    b = bytes. 'u16' swaps halfwords throughout."""
+    b = bytearray(data)
+    if pattern == 'u16':
+        require(len(b) % 2 == 0, 'odd halfword buffer')
+        b[::2], b[1::2] = b[1::2], b[::2]
+        return b
+    require(len(b) % (4*len(pattern)) == 0, (len(b), pattern))
+    for i in range(0, len(b), 4):
+        ch = pattern[(i//4) % len(pattern)]
+        if ch == 'w': b[i:i+4] = b[i:i+4][::-1]
+        if ch in 'hl': b[i:i+2] = b[i:i+2][::-1]
+        if ch in 'ht': b[i+2:i+4] = b[i+2:i+4][::-1]
+    return b
+
+
+BYTES = {'XString', 'const char', 'char', 'unsigned char', 'std::uint8_t', 'uint8_t', 'raw_byte', 'byte'}
+HALVES = {'std::uint16_t', 'uint16_t', 'unsigned short', 'short', 'std::int16_t', 'int16_t', 'ScriptString', 'raw_uint16'}
+XSIZE = {}
+RUNTIME_ALIGN = {}
+# Pointers to data the console version does not have: (record, offset in the PC record).
+NO_XBOX = set()
+# Arrays of script strings that the headers type as plain halves: (record, field).
+SCRIPT_ARRAYS = {('WeaponVariantDef', 'hideTags'), ('WeaponDef', 'notetrackSoundMapKeys'), ('WeaponDef', 'notetrackSoundMapValues')}
+# Packed RGBA colours are stored byte-reversed on the console: (record, field).
+COLOURS = {('FxElemVisStateSample', 'base.color'), ('FxElemVisStateSample', 'amplitude.color')}
+
+
+def offsets(t, wanted):
+    """Offsets in the PC record t of the named fields (including all array elements)."""
+    sz, al, leaves = flat('pc', t)
+    return {o for p, o, n, k in leaves if any(p == f or p.startswith(f + '[') or p.startswith(f + '.') for f in wanted)}
+
+
+class Encoder:
+    def __init__(self, scripts):
+        self.scripts = scripts            # output script string table, grows on demand
+        self.ids = {s: i for i, s in enumerate(scripts)}
+        self.maps = {}
+        self.overrides = {}
+        self.memo = {}
+
+    def sid(self, zone):
+        m = self.maps.get(zone)
+        if m is None:
+            def m(i, t=zone.scripts):
+                s = t[i] if t else None
+                if s is None: return 0
+                n = self.ids.get(s)
+                if n is None:
+                    n = self.ids[s] = len(self.scripts); self.scripts.append(s)
+                return n
+            self.maps[zone] = m
+        return m
+
+    def encode(self, s):
+        if s in self.overrides: return self.overrides[s]
+        if s.owner is None: return s
+        e = self.memo.get(s)
+        if e is None: e = self.memo[s] = self.native(s) if s.owner.zone.xenon else self.pc(s)
+        return e
+
+    def native(self, s):
+        """An Xbox record taken as it is, with its script strings renumbered for the output table."""
+        if s.data is None: return s
+        w, at = native_scripts(s.typ)
+        if not at: return s
+        n = self.sid(s.owner.zone); d = bytearray(s.data)
+        for i in range(0, len(d), w):
+            for o in at:
+                v = struct.unpack_from('>H', d, i+o)[0]
+                struct.pack_into('>H', d, i+o, n(v))
+        return replace(s, data=d)
+
+    def pc(self, s):
+        t, b = s.typ, s.data
+        if t in BYTES: return s
+        if b is not None and t in HALVES: return replace(s, data=bytes(swap(b, 'u16')))
+        if t.endswith('*'): return replace(s, data=bytes(swap(b)))
+        if b is None:                   # run-time storage, cleared by the loader
+            w = XSIZE.get(t) or (plan(t)[1] if known('pc', t) else s.width)
+            return replace(s, width=w, size=w*s.count, align=RUNTIME_ALIGN.get(t, s.align))
+        a, w, ops, ptr = plan(t)
+        require(a == s.width, ('record width', s, a))
+        refs = []
+        for r in s.refs:
+            if r.at is None: refs.append(r); continue
+            o = ptr.get(r.at % a)
+            if o is None:
+                require((t, r.at % a) in NO_XBOX, ('unmapped pointer', s, r.at % a)); continue
+            refs.append(replace(r, at=r.at//a*w+o))
+        if t == 'RawFile':
+            # Compressed raw files (scripts) start with their uncompressed and compressed sizes, in the
+            # platform's byte order, then zlib data and a terminating zero.
+            # Scripts are stripped of comments, developer blocks and blanks, as the stock console ones are.
+            name = s.string(0).lower() if any(r.at == 0 for r in s.refs) else b''
+            for r in s.refs:
+                v = r.target.data if r.at == 8 else None
+                if v is not None and len(v) >= 11 and struct.unpack_from('<I', v, 4)[0] == len(v) - 9 and v[8] == 0x78:
+                    if name.endswith((b'.gsc', b'.csc')):
+                        body = gsc.pack(gsc.strip(zlib.decompress(bytes(v[8:-1]))))
+                        struct.pack_into('<I', b := bytearray(b), 4, len(body) - 1)   # len excludes the final zero
+                    else:
+                        body = struct.pack('>II', *struct.unpack_from('<II', v)) + bytes(v[8:])
+                    self.overrides[r.target] = replace(r.target, data=body, size=len(body), count=len(body))
+        scripts = [f for r, f in SCRIPT_ARRAYS if r == t]
+        if scripts:
+            at = offsets(t, scripts)
+            n = self.sid(s.owner.zone)
+            for r in s.refs:
+                if r.at is not None and r.at % a in at and r.target.data is not None:
+                    v = r.target.data
+                    self.overrides[r.target] = replace(r.target, data=b''.join(
+                        struct.pack('>H', n(struct.unpack_from('<H', v, i)[0])) for i in range(0, len(v), 2)))
+        d = convert(t, b, self.sid(s.owner.zone))
+        colours = [f for r, f in COLOURS if r == t]
+        if colours:
+            # convert() keeps byte arrays in order; the console wants each 4-byte colour reversed.
+            # These records have the same layout on both platforms, so PC offsets are Xbox offsets.
+            require(a == w, ('colour record layouts differ', t))
+            starts = {o & ~3 for o in offsets(t, colours)}
+            for i in range(0, len(d), w):
+                for o in starts:
+                    d[i+o:i+o+4] = d[i+o:i+o+4][::-1]
+        return replace(s, data=bytes(d), size=len(d), width=w, refs=refs)
