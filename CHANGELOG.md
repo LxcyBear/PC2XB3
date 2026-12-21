@@ -7,6 +7,12 @@
 - Only the maps are listed. UGX Mod's lobby level and old builds an author left in the folder are not, when the folder's `mod.arena` names the map
 - When a conversion fails, the console shows a short summary of what could not be converted. The whole error is in `.cache/last-error.txt`
 - The map list's status only shows **Standing By** or **Converting**. Each step, and whether a map was done, failed or skipped, is in the console
+- Large textures are streamed from the map's `highmip` folder like CoD Xe's own conversions, instead of being held in memory
+- A map's streamed sounds go in its `sounds` folder, where CoD Xe r431 plays them from, and in `<map>.pak` for later CoD Xe versions. Long sounds the map loaded into memory are streamed too, and maps stay under the console's limit of 1600 loaded sounds
+- Music players that open a PC menu (Tom_bmx's, as in Super Mario 64) get a song list on the console: RT and LT choose, Use plays
+- Every map gets a loading screen, black when the author made none, instead of the missing texture pattern
+- Rumble the map uses is registered when it starts, so the console no longer stops with "Could not play rumble"
+- UGX Mod 1.0 and 1.1 maps skip the host's game mode vote and play Classic
 
 ## 0.1.0-beta.4
 

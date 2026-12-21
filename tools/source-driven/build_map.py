@@ -13,10 +13,12 @@ from t4.graph import Asset, Ref, Span, Zone, KINDS, require, sha
 from t4.writer import SHARED, Writer, fastfile, store
 from t4.textures import TextureSource
 from t4.worlds import WorldEncoder
-from t4.sounds import Audio, stem, name_hash, text
+from t4.sounds import Audio, stem, name_hash, stream_hash, text
 from map_listing import listing
 from inventory import names
 
+LONG_SOUND=1<<20; SOUND_POOL=1600; SOUND_SPARE=64     # over ~10 s of audio streams from the pak; room for the stock zones loaded later
+RUMBLES=('damage_heavy','damage_light','grenade_rumble','artillery_rumble','explosion_generic','barrel_explosion','tank_rumble','tank_fire','defaultweapon_fire','defaultweapon_melee')
 ZONES=Path('.cache/zones'); INDEX={os.path.normcase(k):v for k,v in json.loads((ZONES/'index.json').read_text()).items()}
 K={n:i for i,n in enumerate(KINDS)}
 WORLD={12,13,14,15,17,18}
@@ -96,7 +98,7 @@ class Build:
         for z in self.sources:
             for k,a in z.by_key.items():
                 if not a.external: self.by[k]=(a,z)
-        self.g={}
+        self.g={}; self.streamedLoaded=set()
         for z in self.globals:
             for k,a in z.by_key.items():
                 if not a.external: self.g[k]=a
@@ -264,6 +266,24 @@ class Build:
             for v,q in sorted(set(re.findall(rb'(?i)\b(\w+)\s*=\s*getdvar\s*\(\s*"(\w+)"\s*\)',d))):
                 d,n=re.subn(rb'(?i)\bGetDvarInt(\s*\(\s*"'+q+rb'"\s*\)\s*[!=]=\s*'+v+rb'\b)',rb'GetDvar\1',d)
                 if n: self.edits.append((c.name,'text dvar compare '+q.decode(),n))
+            if re.search(rb'openMenu\(\s*game\["tom_music_player"\]\s*\)',d) and b'menuresponse' in d:
+                d,n=self.song_menu(d)
+                if n: self.edits.append((c.name,'music player menu drawn by script',n))
+            if c.name==f'maps/{self.name}.gsc':
+                # The PC ignores rumble that was never registered; the console stops with "Could not play rumble".
+                # Register the stock rumbles first thing, before any script can wait and miss the precache window.
+                stock=[n for n in RUMBLES if (33,'rumble/'+n) in self.g]
+                calls=b''.join(b'PrecacheRumble( "'+n.encode()+b'" ); ' for n in stock)
+                d,n=re.subn(rb'(?m)^(main\s*\(\s*\)\s*\{)',lambda m:m[1]+b'\n\t'+calls+b'// console: rumble registered up front',d,count=1)
+                if n: self.edits.append((c.name,'stock rumbles registered',len(stock)))
+            if c.name=='maps/ugxm_init.gsc':
+                # UGX Mod freezes everyone at the start and waits for the host to start the game from its vote
+                # menu. PC menus are not converted, so the console would wait forever: play Classic, UGX's default.
+                # Keep UGX's own vote code, which sets the defaults when it opens, and end the vote at once. Works for
+                # UGX Mod 1.0 (players[0] waits) and 1.1 (level waits, and shows a waiting for host message until then).
+                d,n=re.subn(rb'(?m)^([ \t]*)(?:players\[0\]|level)\s+waittill\(\s*"voting_complete"\s*\)\s*;',
+                            rb'\1wait 0.05; level notify("voting_complete"); players[0] notify("voting_complete"); // no vote menu on the console',d)
+                if n: self.edits.append((c.name,'UGX vote skipped: Classic',n))
             if c.name=='maps/dlc2_util.gsc':
                 # The author's missing entity check only works in developer mode. Without it, setup
                 # threads for absent features spin forever on undefined values.
@@ -276,25 +296,59 @@ class Build:
             if self.final(c)!=c.name:
                 h=self.enc.overrides.get(c.header) or (c.header if c.zone.xenon else self.enc.pc(c.header))
                 self.enc.overrides[c.header]=replace(h,refs=[Ref(0,text(self.final(c))) if x.at==0 else x for x in h.refs])
+    def song_menu(self,d):
+        # Tom_bmx's music player opens a PC menu and waits for its "menuresponse". The console has no such menu, so
+        # draw the song list from script (t4/song_menu.gsc) and answer the same way.
+        rows=[]
+        for m in re.finditer(rb'case\s+"(\w+)"\s*:\s*song\s*=\s*"([^"]*)"',d):
+            n=m[2].decode('latin1'); label={'':'Stop the music','closed':'Close'}.get(n) or re.sub(r'\d+$','',n).replace('_',' ').strip().title()
+            rows.append((m[1].decode('latin1'),label.replace('"','')))
+        if not rows: return d,0
+        d,n=re.subn(rb'(\w+)\s+openMenu\(\s*(game\["tom_music_player"\])\s*\)\s*;',rb'\1 thread console_song_menu( \2 ); // PC menu drawn by script',d)
+        d=d.replace(b'"Press F To',b'"Press &&1 To')
+        rows=''.join(f'\tnames[names.size] = "{l}"; answers[answers.size] = "{r}";\n' for r,l in rows)
+        # The script text ends with its terminating NUL: the function goes before it, or the parser never sees it.
+        end=len(d.rstrip(b'\0'))
+        return d[:end]+b'\n'+(Path(__file__).parent/'t4'/'song_menu.gsc').read_text().replace('//ROWS\n',rows).encode('latin1')+d[end:],n
+    def to_stream(self):
+        '''Map sounds that go in the pak instead of memory. The console holds 1600 loaded sounds in all, the stock
+        ones included, and only short ones (gunshots, footsteps) need to be in memory for instant play.'''
+        if not hasattr(self,'_stream'):
+            own={a.name:len(a.header.child(4).data) for a in self.pc.assets if a.kind==11 and not a.external
+                 and any(r.at==4 for r in a.header.refs) and (11,a.name) not in self.g}
+            stock=len({n for (k,n) in self.g if k==11})
+            long=[n for n,size in own.items() if size>LONG_SOUND]
+            rest=sorted((n for n in own if n not in long),key=lambda n:-own[n])
+            over=max(0,stock+len(own)-len(long)-(SOUND_POOL-SOUND_SPARE))
+            self._stream=set(long)|set(rest[:over])
+        return self._stream
     def alias(self,c):
         h=c.header; v=h.child(4); kept=[]; at={r.at:r for r in v.refs}; n=c.name
         for i in range(v.count):
             if 184*i+20 not in at: self.missing['alias without a file'].add(n); continue    # blank row in the author's sound table
             f=at[184*i+20].target; new=None
             if f.data[0]==1:
-                s=self.pick(next(r.target for r in f.refs))
-                if s: new=Span('SoundFile',4,4,1,20,20,bytes([1,1])+bytes(18),refs=[Ref(4,s)])
+                src=next(r.target for r in f.refs)
+                if src.name in self.to_stream() and self.audio.stream_wave(stem(src.name),bytes(src.header.child(4).data)):
+                    path=self.audio.where(stem(src.name)); d,_,b=path.rpartition('/')
+                    new=Span('SoundFile',4,4,1,20,20,bytes([2,1,0,0])+struct.pack('>I',stream_hash(path))+bytes(12),refs=[Ref(8,text(d.replace('/','\\'))),Ref(12,text(b))])
+                    self.streamedLoaded.add(stem(src.name))
+                else:
+                    s=self.pick(src)
+                    if s: new=Span('SoundFile',4,4,1,20,20,bytes([1,1])+bytes(18),refs=[Ref(4,s)])
             else:
                 path=stem(f.string(8).decode('latin1')+'/'+f.string(12).decode('latin1')).strip('/')
                 if self.audio.stream(path):
-                    d,_,b=path.rpartition('/'); d=d.replace('/','\\')
-                    new=Span('SoundFile',4,4,1,20,20,bytes([2,1,0,0])+struct.pack('>I',name_hash(d+'\\'+b if d else b))+bytes(12),refs=[Ref(8,text(d)),Ref(12,text(b))])
+                    path=self.audio.where(path); d,_,b=path.rpartition('/')     # CodXe r431 finds the loose file by this hash (backslash form); the pak uses it too
+                    new=Span('SoundFile',4,4,1,20,20,bytes([2,1,0,0])+struct.pack('>I',stream_hash(path))+bytes(12),refs=[Ref(8,text(d.replace('/','\\'))),Ref(12,text(b))])
                 else: self.missing['stream'].add(path)
             if new: kept.append((i,new))
         if not kept: return None
         d=bytearray(); refs=[]
         for j,(i,new) in enumerate(kept):
-            row=bytes(v.data[184*i:184*i+184])
+            row=bytearray(v.data[184*i:184*i+184])
+            flags=struct.unpack_from('<I',row,132)[0]          # bits 13-14 repeat the file's type: 1 loaded, 2 streamed
+            if new.data[0] in (1,2) and (flags>>13)&3 in (1,2): struct.pack_into('<I',row,132,flags&~0x6000|new.data[0]<<13)
             for o in range(0,184,4): d+=row[o:o+4][::-1]
             for o in (0,8,12,16):
                 r=at.get(184*i+o)
@@ -329,6 +383,10 @@ class Build:
         if k[0]==33:
             r=self.loose(k[1])
             if r: return r,'converted'
+        if k[0]==9 and k[1].startswith('~') and re.search(r'_spe?c|_s-|_glo?s',k[1]):
+            # A specular and gloss image the author's linker made but never shipped. The PC draws its default:
+            # no shine, which is black on the console as well.
+            self.sub[k[1]]='$black'; return self.g[(9,'$black')],'stock'
         return None,'missing'
     def needs(self,a):
         """(technique slots, {texture hash}, {constant hash}) a console technique set reads from its material."""
@@ -358,6 +416,13 @@ class Build:
         if pc and k[1].endswith('_nofog'):
             r=self.native((8,k[1][:-6]))
             if r and r.header.data[4]==pc.header.data[4]: self.sub[k[1]]=r.name; self.swapped.add(k[1]); return r
+        # Shadow only surfaces (tree shadow cards): the console has no model form, only the plain and world ones.
+        if pc and k[1] in ('mc_shadowcaster','wc_shadowcaster'):
+            for n in (k[1],'shadowcaster','wc_shadowcaster'):
+                r=self.native((8,n))
+                if r and r.header.data[4]==pc.header.data[4]:
+                    if n!=k[1]: self.sub[k[1]]=n; self.swapped.add(k[1])
+                    return r
         # Ambient lit foliage and props: the console has the _sco form, not every blend letter.
         m=re.fullmatch(r'mc_ambient_([a-z])0c0(_dfoliage)?(_sco)?',k[1])
         if pc and m:
@@ -558,6 +623,10 @@ def build(args):
             ext=a.name[-4:]
             for m in re.finditer(rb'#include\s+([\w\\/]+)\s*;|([\w]+(?:[\\/]\w+)+)\s*::',code): files.add(re.sub(r'[\\/]+','/',(m[1] or m[2]).decode()).lower()+ext)
             for m in re.finditer(rb'#using_animtree\s*\(\s*"(\w+)"',code): files.add('animtrees/'+m[1].decode().lower()+'.atr')
+        else:
+            # Traversal nodes name the script that zombies run to cross them (jump down, climb, quad leaps). Nothing
+            # includes those scripts: the game loads them by name, and stops with "Could not find label 'main'".
+            for m in re.finditer(rb'"animscript"\s+"(\w+)"',body): files.add('animscripts/traverse/'+m[1].decode().lower()+'.gsc')
         for f in sorted(files):
             k=(33,f); r=b.choice.get(k) or b.pick(None,k)
             if r is None: lost.add((a.name,f)); continue
@@ -576,7 +645,7 @@ def build(args):
             for d in needed(a):
                 if d.kind==6: hit=streamed(d)
                 elif d.kind==9:
-                    i=b.pick(d); hit=i is not None and i.zone.xenon and i.header.data[34]!=0
+                    i=b.pick(d); hit=i is not None and (i.zone.xenon and i.header.data[34]!=0 or i.header in b.tex.hi)
                 else: continue
                 sharp[a]=sharp[a] or hit
         return sharp[a]
@@ -643,7 +712,14 @@ def build(args):
         obs.unlink()
         return len(data),w.peak
     step('Writing the Xbox 360 files')
-    count=b.audio.write_streams(out/name/'sounds')     # CodXe looks for them there
+    count=b.audio.write_pak(out/name/(name+'.pak'),out/name/'sounds')
+    hi=0
+    for a in order:      # top levels the zone leaves out, where CodXe looks for this map's: its highmip folder
+        if a.kind!=9 or a.external: continue
+        if a.header in b.tex.hi and a.header in enc.overrides and enc.overrides[a.header].data[34]:
+            n,data=b.tex.hi[a.header]; store(out/name/'highmip'/(n+'.hi'),data); hi+=1
+        elif a.zone.xenon and a.header not in enc.overrides and a.header.data[34] and (args.xbox/'highmip'/(a.name+'.hi')).is_file():
+            store(out/name/'highmip'/(a.name+'.hi'),(args.xbox/'highmip'/(a.name+'.hi')).read_bytes()); hi+=1     # as CodXe's Mario carries them
     info=emit(order,out/name/(name+'.ff'),scripts)
     pinfo=emit(patch,out/name/(name+'_patch.ff'),[]) if patch else None
     listing(out/name,name,args.title,args.description,args.author)
@@ -656,7 +732,7 @@ def build(args):
         kinds={k:dict(collections.Counter(b.why.get(a.identity,'stub') if not a.external else 'stub' for a in order if KINDS[a.kind]==k)) for k in sorted({KINDS[a.kind] for a in order})},
         budget=dict(limit=args.budget,before=full>>20,after=total>>20,trimmed=len(trimmed),levels=dict(collections.Counter(trimmed.values()))),
         megabytes={k:round(v/2**20,1) for k,v in size.most_common(12)},
-        missing={k:sorted(v) for k,v in b.missing.items()},failed=failed,modified=b.modified,substitutedImages=b.sub,stateFixes=b.stateFix,platformEdits=b.edits,missingScripts=sorted(lost),looseScripts=b.looseFiles,archiveScripts=b.newer,textureTree=getattr(enc,'streams',None),fromPcCommon=extra,streams=count,badSounds=b.audio.failed,
+        missing={k:sorted(v) for k,v in b.missing.items()},failed=failed,modified=b.modified,substitutedImages=b.sub,stateFixes=b.stateFix,platformEdits=b.edits,missingScripts=sorted(lost),looseScripts=b.looseFiles,archiveScripts=b.newer,textureTree=getattr(enc,'streams',None),fromPcCommon=extra,streams=count,highmip=hi,streamedLoaded=sorted(b.streamedLoaded),badSounds=b.audio.failed,
         droppedModels=sorted(enc.dropped),skippedMenus=sum(c.kind in SKIP for c,_ in want),seconds=round(time.time()-b.t0))
     store(out/'report.json',json.dumps(report,indent=1).encode())
     b.tex.close()

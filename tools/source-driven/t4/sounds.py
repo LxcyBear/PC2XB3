@@ -12,6 +12,9 @@ def name_hash(v):
     h=5381
     for c in v.lower().encode('latin1'): h=(h*65599+c)&0xffffffff
     return h or 1
+def stream_hash(path):
+    '''The hash a streamed SoundFile keeps: of dir\\name, backslashes, as the retail zones and CodXe r431 have it.'''
+    return name_hash(path.replace('/','\\'))
 def text(v):
     b=v.encode('latin1')+b'\0'
     return Span('XString',4,1,len(b),1,len(b),b)
@@ -23,7 +26,8 @@ class Audio:
             with zipfile.ZipFile(p) as z:
                 for n in z.namelist():
                     if n.lower().startswith('sound/') and n.lower().endswith('.wav'): self.archives[n.lower()[6:-4]]=(p,n)
-        self.native=set(p.relative_to(xbox).as_posix().lower()[:-4].removeprefix('sounds/') for p in xbox.rglob('*') if p.suffix.lower()=='.xma')
+        self.native={p.relative_to(xbox).as_posix().lower()[:-4].removeprefix('sounds/'):p for p in xbox.rglob('*') if p.suffix.lower()=='.xma'}
+        self.used=set()         # stock streams the map plays: CodXe reads a map's streams from its pak alone
         self.failed={}
         self.encoders={n:(self.cache/n).is_file() for n in('encode1.exe','stream-encoder.exe')}      # built from the Xbox 360 SDK
     def pcm(self,wave,rate=None):
@@ -86,7 +90,8 @@ class Audio:
         return out
     def stream(self,path):
         """True if path exists on the disc or is now queued from a PC archive."""
-        if path in self.native or path in self.streams: return True
+        if path in self.streams: return True
+        if path in self.native and path not in self.archives: self.used.add(path); return True
         if path not in self.archives: return False
         if not self.encoders['stream-encoder.exe']: self.failed[path]='no XMA encoder'; return False
         p,n=self.archives[path]
@@ -95,10 +100,35 @@ class Audio:
         except (ValueError,subprocess.SubprocessError) as e:
             self.failed[path]=str(e)[:120]; return False
         return True
-    def write_streams(self,out):
+    def stream_wave(self,path,wave):
+        '''A sound the author made loaded, streamed instead: its wave comes from the map's own zone.'''
+        if path in self.streams: return True
+        if not self.encoders['stream-encoder.exe']: return False
+        try: self.streams[path]=self.pcm(wave,48000); self.used.discard(path); return True
+        except (ValueError,subprocess.SubprocessError) as e: self.failed[path]=str(e)[:120]; return False
+    def where(self,path):
+        '''Where the console opens a stream: the map's own under sounds\\, which CodXe r431 sends to
+        <map>/sounds/ (it redirects D:\\sounds\\ only); stock streams stay where the game keeps them.'''
+        return 'sounds/'+path if path in self.streams else path
+    def write_pak(self,out,loose=None):
+        '''Every stream the map plays, in one pak as CodXe's own conversions ship them: "PACK", 0, count, the 2 KiB
+        sector size and where the data starts, then (name hash, sector, size) sorted by hash, then the files on
+        sector boundaries. The hash is the one the zone keeps for each streamed sound.'''
+        files={}
         names=sorted(self.streams)
         for i in range(0,len(names),24):
             part=names[i:i+24]
             for n,(xma,fmt,pcm) in zip(part,encode_batch([self.streams[n] for n in part],(self.cache/'stream-encoder.exe').resolve(),self.cache.resolve(),store),strict=True):
-                store(out/(n+'.xma'),xma)
-        return len(names)
+                files[n]=xma
+                # CodXe r431 reads a map's streams from <map>/sounds/<dir>/<name>.xma; only later builds read the pak.
+                if loose: store(loose/(n+'.xma'),xma)
+        for n in sorted(self.used-set(files)): files[n]=self.native[n].read_bytes()
+        if not files: return 0
+        table=sorted((stream_hash(self.where(n)),n) for n in files)
+        require(len({h for h,_ in table})==len(table),'two streams with one pak name')
+        start=(20+12*len(table)+2047)&-2048
+        head=bytearray(struct.pack('<4s4I',b'PACK',0,len(table),2048,start)); body=bytearray(); rows=[]
+        for h,n in table:
+            rows.append(struct.pack('<3I',h,len(body)>>11,len(files[n]))); body+=files[n]; body+=bytes(-len(body)&2047)
+        store(out,bytes(head+b''.join(rows)).ljust(start,b'\0')+bytes(body))
+        return len(table)

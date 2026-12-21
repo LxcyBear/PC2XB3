@@ -31,6 +31,7 @@ class TextureSource:
         self.cache=cache
         self.index={}
         self.made={}        # header: (asset, source, levels left out)
+        self.hi={}          # header: (image name, tiled top level) for the map's highmip folder
         self.mine=set()
         for p in [*sorted(archives.glob('*.iwd')),*own]:     # the map's own archives win
             with zipfile.ZipFile(p) as z:
@@ -66,7 +67,7 @@ class TextureSource:
         _,source,drop=self.made[a.header]
         ld=a.header.child(4)
         if a.header.data[0]==5 or struct.unpack('<BB3HII',ld.data)[6]: return None
-        return self.encode(a,source,drop+1)
+        return self.encode(a,source,drop+1,stream=a.header in self.hi,floor=128)     # still streamed, one level smaller
 
     def stock(self,a):
         '''A retail console image without its largest level. Levels follow each other in the pixel data and
@@ -112,7 +113,7 @@ class TextureSource:
         require(nt==52 and len(encoded)==12+nt+np,a)
         return base,encoded[12:12+nt],encoded[12+nt:]
 
-    def encode(self,a,source=None,drop=0):
+    def encode(self,a,source=None,drop=0,stream=True,floor=256):
         b=a.header.data
         semantic=b[11]
         ld=a.header.child(4)
@@ -139,7 +140,18 @@ class TextureSource:
             top=len(linear); sizes=[max(1,(w>>n)//edge)*max(1,(h>>n)//edge) for n in range(levels)]
             require(top%sum(sizes)==0,(a,w,h,fmt,levels,top))
             linear=linear[top//sum(sizes)*sizes[0]:]; w//=2; h//=2; levels-=1
-        self.made[a.header]=(a,source,drop)
+        self.made[a.header]=(a,source,drop); self.hi.pop(a.header,None)
+        # Like retail images and CodXe's own conversions, a large map image keeps its top level in highmip/<name>.hi,
+        # read from disk when it is close: the zone, all of which stays in memory, holds the smaller levels only.
+        streamed=(stream and not cube and semantic in (2,5,8) and levels>1 and levels==max(w,h).bit_length()
+                  and min(w,h)>=floor and len(a.name)+3<=42 and fmt in (ARGB,DXT1,DXT3,DXT5,DXN))
+        if streamed:
+            edge=1 if fmt==ARGB else 4; sizes=[max(1,(w>>n)//edge)*max(1,(h>>n)//edge) for n in range(levels)]
+            unit=len(linear)//sum(sizes); require(unit*sum(sizes)==len(linear),(a,w,h,fmt,levels))
+            top=linear[:unit*sizes[0]]
+            _,_,tiled=self.run(a,struct.pack('<5I?',len(top),w,h,fmt,1,False),top)
+            self.hi[a.header]=(a.name,tiled)
+            linear=linear[len(top):]; w//=2; h//=2; levels-=1
         header=struct.pack('<5I?',len(linear),w,h,fmt,levels,cube)
         base,texture,pixels=self.run(a,header,linear); np=len(pixels)
         texture=Span('D3DTexture',4,4,1,52,52,texture)
@@ -150,4 +162,5 @@ class TextureSource:
         struct.pack_into('>I4xB3xI3HBB',data,0,b[0],semantic,np,w,h,1,b[30],1)
         struct.pack_into('<I',data,28,base)
         if not size: data[32:34]=b'\xff\xff'
+        if streamed: data[32:35]=b'\xff\xff\x01'
         return Span('GfxImage',0,4,1,40,40,data,refs=[Ref(36,a.header.child(32)),Ref(24,pixels),Ref(4,desc,insert=True)])

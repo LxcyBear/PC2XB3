@@ -379,11 +379,15 @@ def convert_one(args, source):
     for kind, items in {**report['failed'], **{'not found: '+k: v for k, v in report['missing'].items()}}.items(): print(f'  {kind}: {", ".join(map(str, items[:6]))}')
     if report['failed']: stop(f'the map did not convert completely. See {work/"report.json"}')
     image = args.preview.resolve() if args.preview else loading_screen(folder, name, work)
-    if image is None: print('  no loading screen found, so the map has no preview. Add one with --preview')
-    if image:
-        video = folder/(name + '_load.bik')
-        add('xbox', [paths['xbox']/(LOADING + '.ff')])
-        script(TOOLS/'loading.py', work/name, paths['xbox']/(LOADING + '.ff'), image, *(['--video', video] if video.is_file() else []))
+    if image is None: print('  no loading screen found, so the map has a black loading screen and no preview. Add one with --preview')
+    # Every map gets a loading screen. Without one the game draws its missing texture pattern while the map loads.
+    loading = image
+    if loading is None:
+        from PIL import Image
+        loading = work/'loading_black.png'; Image.new('RGB', (64, 64), (8, 8, 8)).save(loading)
+    video = folder/(name + '_load.bik')
+    add('xbox', [paths['xbox']/(LOADING + '.ff')])
+    script(TOOLS/'loading.py', work/name, paths['xbox']/(LOADING + '.ff'), loading, *(['--video', video] if video.is_file() else []))
     out = args.out.resolve(); out.mkdir(parents=True, exist_ok=True)
     menu = paths['codxe_patch'].with_name('patch_ui.ff')
     if menu.is_file(): add('xbox', [menu])
