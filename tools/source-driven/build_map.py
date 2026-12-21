@@ -183,7 +183,9 @@ class Build:
         if n is None: return self.custom(c),'converted'
         if not self.changed(c,n,k): return n,'stock'
         if self.g.get(k) is n:
-            # The PC map itself never overrides common, only its mod and patch do.
+            # The PC map itself never overrides common, only its mod and patch do. Texture overrides (a map file
+            # under a stock name, which the PC prefers) are not taken yet: replacing stock detail and normal maps
+            # this way broke player and tree shading on the console (Super Mario 64).
             if z is self.pc or k[0] not in (25,33,34): 
                 self.modified.append((KINDS[k[0]],c.name,'kept global')); return n,'stock'
             self.modified.append((KINDS[k[0]],c.name,'patch')); return self.custom(c),'override'
@@ -288,6 +290,16 @@ class Build:
                 calls=b''.join(b'PrecacheRumble( "'+n.encode()+b'" ); ' for n in stock)
                 d,n=re.subn(rb'(?m)^(main\s*\(\s*\)\s*\{)',lambda m:m[1]+b'\n\t'+calls+b'// console: rumble registered up front',d,count=1)
                 if n: self.edits.append((c.name,'stock rumbles registered',len(stock)))
+                hud=self.hud_images()
+                if hud:
+                    shaders=sorted({s for s,*_ in hud})
+                    calls=b''.join(b'PrecacheShader( "'+s.encode()+b'" ); ' for s in shaders)+b'level thread pc2xb3_hud_images(); '
+                    d,n=re.subn(rb'(?m)^(main\s*\(\s*\)\s*\{)',lambda m:m[1]+b'\n\t'+calls+b'// console: HUD menu images drawn by script',d,count=1)
+                    if n:
+                        rows=''.join(f'\te[e.size] = self pc2xb3_hud_image( "{s}", {x:g}, {y:g}, {w:g}, {h:g}, "{hz}", "{vt}", {a:g} );\n' for s,x,y,w,h,hz,vt,a in hud)
+                        end=len(d.rstrip(b'\0'))
+                        d=d[:end]+b'\n'+(Path(__file__).parent/'t4'/'hud_images.gsc').read_text().replace('//ITEMS\n',rows).encode('latin1')+d[end:]
+                        self.edits.append((c.name,'HUD menu images drawn by script',len(hud)))
             if c.name=='maps/ugxm_init.gsc':
                 # UGX Mod freezes everyone at the start and waits for the host to start the game from its vote
                 # menu. PC menus are not converted, so the console would wait forever: play Classic, UGX's default.
@@ -308,6 +320,36 @@ class Build:
             if self.final(c)!=c.name:
                 h=self.enc.overrides.get(c.header) or (c.header if c.zone.xenon else self.enc.pc(c.header))
                 self.enc.overrides[c.header]=replace(h,refs=[Ref(0,text(self.final(c))) if x.at==0 else x for x in h.refs])
+    def hud_images(self):
+        '''Plain images the map adds to its HUD menus (Super Mario 64's ammo backdrop). PC menus are not converted:
+        the console keeps its own HUD, so these are drawn by script at the same place, size and anchor.
+        Only items with no condition and no text, whose material the map itself supplies.'''
+        if hasattr(self,'_hud'): return self._hud
+        self._hud=[]; lst=self.by.get((K['menulist'],'ui/hud.menu'))
+        if not lst: return self._hud
+        HORZ=('subleft','left','center','right','fullscreen','noscale','alignto640','center_safearea')
+        VERT=('subtop','top','middle','bottom','fullscreen','noscale','alignto480','center_safearea')
+        def menus(span,seen):
+            for r in span.refs:
+                t=r.target
+                if isinstance(t,Asset):
+                    if t.kind==K['menu']: yield t
+                elif id(t) not in seen and t.typ!='XString': seen.add(id(t)); yield from menus(t,seen)
+        for m in menus(lst[0].header,set()):
+            h=m.header
+            if not any(r.at==284 for r in h.refs): continue
+            mx,my=struct.unpack_from('<2f',bytes(h.data),4)
+            for r in h.child(284).refs:
+                it=r.target; d=bytes(it.data)
+                if {q.at for q in it.refs}-{0,152} or not any(q.at==152 for q in it.refs): continue
+                # Owner draws are code-driven (compass, ticker...); 116 only paints the background behind the ammo counter.
+                if struct.unpack_from('<i',d,64)[0] not in (0,116): continue
+                mat=it.child(152)
+                if not isinstance(mat,Asset) or mat.kind!=6 or self.native(mat.identity) or mat.identity not in self.by: continue
+                x,y,w,hh,hz,vt=struct.unpack_from('<4f2i',d,4); a=struct.unpack_from('<f',d,100)[0]
+                if w<=0 or hh<=0 or a<=0 or not (0<=hz<len(HORZ) and 0<=vt<len(VERT)): continue
+                self._hud.append((mat.name,mx+x,my+y,w,hh,HORZ[hz],VERT[vt],round(a,3)))
+        return self._hud
     def song_menu(self,d):
         # Tom_bmx's music player opens a PC menu and waits for its "menuresponse". The console has no such menu, so
         # draw the song list from script (t4/song_menu.gsc) and answer the same way.

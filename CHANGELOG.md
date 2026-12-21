@@ -15,6 +15,7 @@
 - UGX Mod 1.0 and 1.1 maps skip the host's game mode vote and play Classic
 - Skyboxes taken from multiplayer maps get their real textures (read from the Xbox game's signed multiplayer zones) instead of plain grey, which also fixes the heavy lag facing Super Mario 64's castle
 - Black Ops perk packs' Mule Kick lets you carry a third gun
+- Images a map adds to its HUD menu (Super Mario 64's ammo backdrop) are drawn on the console
 
 ## 0.1.0-beta.4
 
