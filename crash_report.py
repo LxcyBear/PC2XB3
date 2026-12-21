@@ -9,7 +9,8 @@ from __future__ import annotations
 import hashlib, json, os, platform, re, shutil, subprocess, sys, urllib.parse, webbrowser
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent
+# PC2XB3's own folder, also in the packaged app, where this file sits inside the bundle's library folder.
+from pc2xb3 import ROOT
 REPO = 'LxcyBear/PC2XB3'
 SEEN = ROOT/'.cache'/'reported.json'
 URL_LIMIT = 7000            # GitHub refuses longer new-issue links
