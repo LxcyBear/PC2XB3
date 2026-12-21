@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.0-beta.5
 
 - **Add maps** can pick several map folders at once
 - The map list has a **Type** column: **UGX** for maps made with UGX Mod, **Normal** for the rest

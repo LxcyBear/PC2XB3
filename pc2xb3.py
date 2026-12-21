@@ -12,7 +12,7 @@ You supply your own copy of both games. Originals are only read, never changed.
 import argparse, hashlib, importlib.util, json, os, runpy, shutil, struct, subprocess, sys, zipfile, zlib
 from pathlib import Path
 
-VERSION = '0.1.0-beta.4'
+VERSION = '0.1.0-beta.5'
 FROZEN = getattr(sys, 'frozen', False)      # the packaged release
 EXE = '.exe' if os.name == 'nt' else ''
 ROOT = Path(sys.executable if FROZEN else __file__).resolve().parent
