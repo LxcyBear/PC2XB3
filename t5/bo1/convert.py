@@ -55,6 +55,7 @@ class Encoder:
         self.maps = {}
         self.overrides = {}
         self.memo = {}
+        self.textures = None     # bo1.textures.TextureSource, for images
 
     def sid(self, zone):
         m = self.maps.get(zone)
@@ -123,6 +124,10 @@ class Encoder:
             return replace(s, width=w, size=w*s.count, align=RUNTIME_ALIGN.get(t, s.align))
         if t == 'XAnimParts': return self.xanim(s)
         if t == 'Material': return self.material(s)
+        if t == 'GfxImage' and self.textures is not None:
+            e = self.textures.image(s)
+            require(e is not None, ('no pixels for image', s.string(44)))
+            return e
         if t in materials.TABLES:
             return replace(s, data=bytes(swap(b, materials.TABLES[t])), align=16 if t == 'MaterialConstantDef' else s.align)
         a, w, ops, ptr = plan(t)
