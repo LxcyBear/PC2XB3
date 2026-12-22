@@ -125,12 +125,24 @@ class Build:
             name = a.name.lstrip(',')
             want = [a.name, name] if a.external else [name, ',' + name]
             want += [TECHSET_STANDINS[name]] if name in TECHSET_STANDINS else []
+            if not name.startswith(('mc_', 'wc_')):
+                # Unprefixed (materials ported from World at War): the console's model or world technique set,
+                # by whether a model draws with it.
+                pre = ['mc_', 'wc_'] if name in self.model_techsets() else ['wc_', 'mc_']
+                want += [p + name for p in pre] + [',' + p + name for p in pre]
             want = sorted(want, key=lambda n: not (n.startswith(',') and self.in_base(TECHSET, n)))
             out = next((s for n in want if (s := self.stock_asset(TECHSET, n))), None)
             require(out is not None, ('no stock technique set', a.name))
             self.log['techset from stock' if out.name.lstrip(',') == name else 'techset stand-in'] += 1
         elif a.kind in self.from_stock and (s := self.stock_asset(a.kind, a.name)):
             out = s; self.log[KINDS[a.kind] + ' from stock'] += 1
+        elif KINDS[a.kind] == 'sound' and not a.external and \
+                (s := self.stock_asset(a.kind, 'zmb_theater.' + a.name.rsplit('.', 1)[-1])):
+            # The map's own sound bank: its audio is not converted yet. Stock Kino's bank of the same kind (all,
+            # english) stands in, so the map loads with the standard zombie sounds and without its own.
+            out = s; self.log['SOUND BANK STAND-IN (map audio not converted)'] += 1
+            print(f'  warning: sound bank {a.name} replaced by {s.name}: the map\'s own audio is not converted',
+                  file=sys.stderr)
         elif a.external and not self.in_base(a.kind, a.name) and (s := self.stock_asset(a.kind, a.name[1:])):
             # A reference to an asset no base zone has would load as an empty record: use a full stock definition.
             out = s; self.log['stock definition for unresolved reference'] += 1
@@ -218,6 +230,19 @@ class Build:
             hdr = replace(h, data=struct.pack('<iIi', -1, len(buf) - 1, -1), refs=refs)
             out.append(replace(template, name=name, spans=[hdr] + [r.target for r in refs]))
         return out
+
+    def model_techsets(self):
+        """Names of the technique sets of materials that PC models use."""
+        if getattr(self, '_model_techsets', None) is None:
+            names = set()
+            for z in self.pcs:
+                for a in z.assets:
+                    if KINDS[a.kind] != 'xmodel': continue
+                    for m in asset_refs(a):
+                        if KINDS[m.kind] == 'material':
+                            names |= {t.name.lstrip(',') for t in asset_refs(m) if t.kind == TECHSET}
+            self._model_techsets = names
+        return self._model_techsets
 
     def techset_absent(self, material_out, techset):
         """Console technique slots the technique set lacks."""
