@@ -22,9 +22,16 @@ def field_at(typ, off):
     return '?'
 
 
-def masked(data, refs):
+# Fields that are close rather than exact on purpose: (record, offset, size). The console's vertex normals were
+# packed from source data the PC files no longer hold (bo1.models); memUsage counts the console's own allocations.
+INEXACT = {'GfxPackedVertex': ((24, 8),), 'XModel': ((224, 4),)}
+
+
+def masked(data, refs, typ=None, width=1):
     if data is None: return None
     d = bytearray(data)
+    for o, n in INEXACT.get(typ, ()):
+        for i in range(0, len(d), width): d[i+o:i+o+n] = bytes(n)
     for r in refs:
         if r.at is not None: d[r.at:r.at+4] = b'\xff\xff\xff\xff'
     return bytes(d)
@@ -41,12 +48,16 @@ def compare(enc, pa, xa):
         except Exception as ex:
             return (p.typ, 'error', str(ex)[:160])
         same = {'std::int16_t': 'short', 'int16_t': 'short', 'std::uint16_t': 'unsigned short', 'uint16_t': 'unsigned short',
-                'std::uint8_t': 'unsigned char', 'uint8_t': 'unsigned char', 'std::int32_t': 'int', 'std::uint32_t': 'unsigned int'}
+                'std::uint8_t': 'unsigned char', 'uint8_t': 'unsigned char', 'std::int32_t': 'int', 'std::uint32_t': 'unsigned int', 'vec3_t': 'float[3]'}
         if same.get(e.typ, e.typ).rstrip('*') != same.get(x.typ, x.typ).rstrip('*'):
             return (p.typ, 'type', f'{e.typ} vs {x.typ}')
-        a, b = masked(e.data, e.refs), masked(x.data, x.refs)
+        a, b = masked(e.data, e.refs, x.typ, x.width), masked(x.data, x.refs, x.typ, x.width)
         if (a is None) != (b is None) or e.size != x.size:
             return (p.typ, 'size', f'{e.size} vs {x.size} (count {p.count}, width {e.width} vs {x.width})')
+        if a != b and x.typ == 'ScriptString' and enc.scripts and len(a) == len(b):
+            sa = [enc.scripts[int.from_bytes(a[i:i+2], 'big')] for i in range(0, len(a), 2)]
+            sb = [enc.scripts[int.from_bytes(b[i:i+2], 'big')] for i in range(0, len(b), 2)]
+            if sa == sb: a = b              # the same strings, numbered differently in a table with duplicates
         if a != b:
             i = next(i for i in range(len(a)) if a[i] != b[i])
             return (p.typ, field_at(x.typ, i), f'offset {i % max(1, x.width)} of {x.width}: {a[i:i+8].hex()} vs {b[i:i+8].hex()}')

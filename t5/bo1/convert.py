@@ -9,6 +9,7 @@ from dataclasses import replace
 from . import scripts as gsc
 from . import xanim
 from . import materials
+from . import models
 from .fields import convert, plan, native_scripts, known, flat
 from .graph import Ref, Span, require
 
@@ -35,9 +36,11 @@ HALVES = {'std::uint16_t', 'uint16_t', 'unsigned short', 'short', 'std::int16_t'
 XSIZE = {}
 RUNTIME_ALIGN = {}
 # Pointers to data the console version does not have: (record, offset in the PC record).
-NO_XBOX = set()
+NO_XBOX = {('XModelCollSurf_s', 0), ('XSurface', 36), ('XSurface', 44)}
 # Arrays of script strings that the headers type as plain halves: (record, field).
 SCRIPT_ARRAYS = {('WeaponVariantDef', 'hideTags'), ('WeaponDef', 'notetrackSoundMapKeys'), ('WeaponDef', 'notetrackSoundMapValues')}
+# Records whose layouts are the same but whose arrays the two header sets nest differently: swap pattern.
+SAME_LAYOUT = {'XBoneInfo': 'wwwwwwwwwwb', 'PhysGeomInfo': 'w'}
 # Packed RGBA colours are stored byte-reversed on the console: (record, field).
 COLOURS = {('FxElemVisStateSample', 'base.color'), ('FxElemVisStateSample', 'amplitude.color')}
 
@@ -117,6 +120,9 @@ class Encoder:
     def pc(self, s):
         t, b = s.typ, s.data
         if t in BYTES: return s
+        if b is not None and t == 'ScriptString':
+            n = self.sid(s.owner.zone)
+            return replace(s, data=b''.join(struct.pack('>H', n(struct.unpack_from('<H', b, i)[0])) for i in range(0, len(b), 2)))
         if b is not None and t in HALVES: return replace(s, data=bytes(swap(b, 'u16')))
         if t.endswith('*'): return replace(s, data=bytes(swap(b)))
         if b is None:                   # run-time storage, cleared by the loader
@@ -128,6 +134,9 @@ class Encoder:
             e = self.textures.image(s)
             require(e is not None, ('no pixels for image', s.string(44)))
             return e
+        if t in SAME_LAYOUT: return replace(s, data=bytes(swap(b, SAME_LAYOUT[t])))
+        if t == 'GfxPackedVertex': return replace(s, data=models.vertices(bytes(b)))
+        if t == 'XSurfaceTri16': return replace(s, typ='unsigned short', data=bytes(swap(b, 'u16')), width=2, count=s.count*3)
         if t in materials.TABLES:
             return replace(s, data=bytes(swap(b, materials.TABLES[t])), align=16 if t == 'MaterialConstantDef' else s.align)
         a, w, ops, ptr = plan(t)
