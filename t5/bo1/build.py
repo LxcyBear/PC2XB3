@@ -22,14 +22,26 @@ from .convert import Encoder
 from .writer import Writer
 from .fields import flat
 from .textures import TextureSource
+from .iwi import decode
 
 TECHSET = KINDS.index('techniqueset')
+IMAGE = KINDS.index('image')
 MATERIAL = KINDS.index('material')
 # Kinds taken from the stock console zones by name when they have them: compiled shaders, and sound banks,
 # whose audio is in console formats.
 FROM_STOCK = (TECHSET, KINDS.index('sound'))
 # Technique sets no stock zone has, and the stock one to use instead.
 TECHSET_STANDINS = {'mc_unlit': 'mc_unlit_replace'}
+# Images whose pixels exist nowhere on this machine (the map author's own tool textures and texture combinations):
+# the nearest stock console image. Stock images stream from the disc's images.pak or carry their own pixels.
+IMAGE_STANDINS = {
+    '~-gwindow_glass_c': '~-gglobal_window_glass_c',
+    '~~-g_char_head_spec-rgb&char_~4834c592': '~~-gchar_head_spec-rgb&~-rcha~887bd195',
+    '~~-g_char_ger_honorguard_body~ac8673a2': '~~-gchar_ger_honorguard_body1~db7e6b60',
+    'skybox_sp_flashpoint_cloud_mask': 'skybox_sp_flashpoint_sunset_cloud_mask',
+    '~-gblockout_asphalt_test_c': '~-gblockout_metal_test_c',
+    '~-gblockout_wood_test_c': '~-gblockout_metal_test_c',
+}
 
 
 def asset_refs(a):
@@ -57,7 +69,7 @@ class Build:
         self.base_assets = {(a.kind, a.name.lower()): a for z in base for a in z.assets if not a.external}
         stock = [*stock, *base]
         self.enc = Encoder(getattr(self, 'seed_scripts', None) or [None])   # testing: the stock map's table order
-        self.enc.textures = textures
+        self.enc.textures = self.textures = textures
         self.stock_by_name = {}
         for z in stock:
             for a in z.assets:
@@ -71,18 +83,39 @@ class Build:
     def in_base(self, kind, name):
         return (kind, name.lstrip(',').lower()) in self.base
 
+    def pc_pixels(self, a):
+        """Whether the PC image file of a exists and decodes."""
+        blob = self.textures.read(a.name)
+        if blob is None: return False
+        try:
+            decode(blob, bytes(a.header.data)[5]); return True
+        except (LookupError, ValueError, AssertionError):
+            return False
+
+    @staticmethod
+    def inline_pixels(a):
+        load = next((r.target for r in a.header.refs if r.at == 0), None)
+        return load is not None and load.data is not None and struct.unpack_from('<I', load.data, 8)[0] != 0
+
     def reference(self, a):
         """A reference record for a (',name'): its console header with only the name kept."""
+        name = a.name.lstrip(',').encode()
+        text = b',' + name + b'\0'
+        if a.kind == IMAGE:
+            # Not encoded: that would look up the image's pixels. The console GfxImage is 156 bytes, name at 148.
+            r = next(r for r in a.header.refs if r.at == 44)
+            named = replace(r, at=148, delta=0, target=replace(r.target, data=text, size=len(text), count=len(text),
+                                                              refs=[], owner=None))
+            header = replace(a.header, data=bytes(156), size=156, width=156, refs=[named], owner=None)
+            return Asset(a.zone, a.kind, ',' + name.decode(), [header])
         e = self.enc.encode(a.header)
-        name = a.name.encode()
         refs = [r for r in e.refs if not isinstance(r.target, Asset) and r.target.data is not None
-                and bytes(r.target.data[r.delta:]).split(b'\0', 1)[0] == name]
+                and bytes(r.target.data[r.delta:]).split(b'\0', 1)[0].lstrip(b',') == name]
         require(len(refs) == 1, ('no name field', a))
         t = refs[0].target
-        text = b',' + name + b'\0'
         named = replace(refs[0], delta=0, target=replace(t, data=text, size=len(text), count=len(text), refs=[], owner=None))
         header = replace(e, data=bytes(e.size), refs=[named], owner=None)
-        return Asset(a.zone, a.kind, ',' + a.name, [header])
+        return Asset(a.zone, a.kind, ',' + name.decode(), [header])
 
     def choose(self, a):
         """The asset written for a, which may be a stock console one."""
@@ -103,6 +136,14 @@ class Build:
             out = s; self.log['stock definition for unresolved reference'] += 1
         elif a.external and (s := self.stock_asset(a.kind, a.name)):
             out = s; self.log['stock reference'] += 1
+        elif a.external and self.in_base(a.kind, a.name):
+            # Written as the PC record it would carry the PC header (for an image, pixels looked up and missing):
+            # a reference needs only its name.
+            out = self.reference(a); self.log['reference to base zone'] += 1
+        elif a.kind == IMAGE and not a.external and not self.inline_pixels(a) and not self.pc_pixels(a) \
+                and (s := self.stock_asset(a.kind, a.name) or self.stock_asset(a.kind, IMAGE_STANDINS.get(a.name, ''))):
+            # No usable PC pixels anywhere, but a stock console image of that name, or a stand-in.
+            out = s; self.log['image from stock (no PC pixels)' if s.name == a.name else 'image stand-in'] += 1
         elif not a.external and self.in_base(a.kind, a.name):
             out = self.stock_asset(a.kind, ',' + a.name) or self.reference(a)
             self.log['reference to base zone'] += 1
