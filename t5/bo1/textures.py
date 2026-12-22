@@ -10,7 +10,35 @@ import zipfile
 from dataclasses import replace
 from pathlib import Path
 from .graph import Ref, Span, require
-from .iwi import decode, from_load_def, placeholder
+from .iwi import decode, from_load_def, placeholder, ARGB, XRGB, L8, DXT1, DXT3, DXT5, DXN, R5G6B5, G16R16
+
+# (block edge, bytes a block) of the linear levels the encoder takes
+BLOCKS = {DXT1: (4, 8), DXT3: (4, 16), DXT5: (4, 16), DXN: (4, 16), ARGB: (1, 4), XRGB: (1, 4), L8: (1, 1),
+          R5G6B5: (1, 2), G16R16: (1, 4)}
+
+
+def shrink(w, h, fmt, levels, cube, linear, max_size):
+    """Drop the largest mip levels until neither side exceeds max_size (images without mips stay)."""
+    edge, pitch = BLOCKS[fmt]
+    faces = 6 if cube else 1
+    cut = 0
+    while max(w, h) > max_size and levels > 1:
+        cut += max(1, w // edge) * max(1, h // edge) * faces * pitch
+        w, h, levels = max(1, w >> 1), max(1, h >> 1), levels - 1
+    linear = linear[cut:]
+    if levels == 1 and not cube and fmt in (ARGB, XRGB):
+        # No smaller level to keep: halve with a 2x2 box filter (four bytes a pixel).
+        while max(w, h) > max_size and w > 1 and h > 1:
+            src, out = linear, bytearray((w // 2) * (h // 2) * 4)
+            row = w * 4
+            for y in range(h // 2):
+                a, b = 2 * y * row, (2 * y + 1) * row
+                for x in range(w // 2):
+                    o = (y * (w // 2) + x) * 4
+                    for c in range(4):
+                        out[o + c] = (src[a + 8*x + c] + src[a + 8*x + 4 + c] + src[b + 8*x + c] + src[b + 8*x + 4 + c] + 2) >> 2
+            linear, w, h = bytes(out), w // 2, h // 2
+    return w, h, fmt, levels, cube, linear
 
 ROOT = Path(__file__).resolve().parents[2]
 ENCODER = ROOT / 'tools/source-driven/TextureEncode/bin/Release/net8.0/TextureEncode.exe'
@@ -18,10 +46,13 @@ PIXEL_BLOCK, PIXEL_ALIGN = 2, 4096     # XFILE_BLOCK_DELAY (read after the zone'
 
 
 class TextureSource:
-    def __init__(self, archives=(), loose=(), game=None):
+    def __init__(self, archives=(), loose=(), game=None, max_size=None):
         """archives: .iwd files, loose: folders holding images/*.iwi, game: the PC game's main folder.
         Earlier entries win."""
         self.index = {}
+        self.max_size = max_size     # largest side kept, by dropping mip levels: in-zone pixels must fit in memory
+        self.shrunk = 0
+        self.sizes = []              # (pixel bytes, name, w, h, format, levels) of each image encoded
         for folder in loose:
             for p in sorted(Path(folder).glob('images/*.iwi')):
                 self.index.setdefault(p.stem.lower(), (p, None))
@@ -75,7 +106,11 @@ class TextureSource:
             except (LookupError, ValueError, AssertionError) as e:
                 self.missing.append((name, str(e)))
                 w, h, fmt, levels, cube, linear = placeholder(name)
+        if self.max_size and max(w, h) > self.max_size:
+            w, h, fmt, levels, cube, linear = shrink(w, h, fmt, levels, cube, linear, self.max_size)
+            self.shrunk += 1
         base, texture, pixels = self.encode_levels(linear, w, h, fmt, levels, cube)
+        self.sizes.append((len(pixels), name, w, h, fmt, levels))
         x = bytearray(156)
         x[0:52] = texture
         x[52:55] = b[4:7]                                   # mapType, semantic, category

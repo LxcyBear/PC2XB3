@@ -11,6 +11,7 @@ references too, as the stock maps do: a second definition of a loaded asset hang
 Everything else is converted. The output is a decoded zone: T5Zone encode turns it into a fastfile.
 """
 import argparse
+import os
 import struct
 import zipfile
 import zlib
@@ -31,7 +32,17 @@ MATERIAL = KINDS.index('material')
 # whose audio is in console formats.
 FROM_STOCK = (TECHSET, KINDS.index('sound'))
 # Technique sets no stock zone has, and the stock one to use instead.
-TECHSET_STANDINS = {'mc_unlit': 'mc_unlit_replace'}
+# Technique sets no stock console zone has (DLC or PC only): the nearest stock one. Most add a specular slot.
+TECHSET_STANDINS = {
+    'mc_unlit': 'mc_unlit_replace',
+    'mc_unlit_alphatest': 'mc_unlit_blend',
+    'l_sm_r0c0n0_b1c1': 'l_sm_r0c0n0s0_b1c1',
+    'l_sm_r0c0n0_b1c1n1': 'l_sm_r0c0n0s0_b1c1n1',
+    'l_sm_r0c0n0_b1c1n1s1': 'l_sm_r0c0n0s0_b1c1n1s1',
+    'l_sm_r0c0n0_t1c1n1s1': 'l_sm_r0c0n0s0_t1c1n1s1',
+    'wc_l_r0c0': 'wc_l_sm_r0c0',
+    'wc_l_sm_b0c0n0s0sc0x0': 'wc_l_sm_b0c0n0s0x0',
+}
 # Images whose pixels exist nowhere on this machine (the map author's own tool textures and texture combinations):
 # the nearest stock console image. Stock images stream from the disc's images.pak or carry their own pixels.
 IMAGE_STANDINS = {
@@ -159,6 +170,12 @@ class Build:
         elif not a.external and self.in_base(a.kind, a.name):
             out = self.stock_asset(a.kind, ',' + a.name) or self.reference(a)
             self.log['reference to base zone'] += 1
+        if out.external and not self.in_base(out.kind, out.name) and KINDS[out.kind] == 'material':
+            # Defined in a zone this build does not have (a DLC map's): the base zones' default material.
+            name = 'mc/mtl_default' if out.name.lstrip(',').startswith('mc/') else '$default'
+            print(f'  warning: material {out.name} is in no zone here: drawn with {name}', file=sys.stderr)
+            out = self.stock_asset(out.kind, ',' + name) or self.reference(self.base_assets[(out.kind, name.lower())])
+            self.log['material stand-in for a missing zone'] += 1
         if out.external and not self.in_base(out.kind, out.name):
             self.log['UNRESOLVED reference (loads empty)'] += 1
             print(f'  warning: {KINDS[out.kind]} {out.name} is not in a base zone', file=sys.stderr)
@@ -300,11 +317,12 @@ def main(argv):
     p.add_argument('--iwd', action='append', default=[])
     p.add_argument('--images', action='append', default=[])
     p.add_argument('--game')
+    p.add_argument('--max-image', type=int, help='largest image side kept (mip levels dropped above it)')
     a = p.parse_args(argv)
     pcs = [Zone(ff, js) for ff, js in a.pc]
     stock = [Zone(z, js) for z, js in a.stock]
     base = [Zone(z, js) for z, js in a.base]
-    tex = TextureSource(archives=a.iwd, loose=a.images, game=a.game)
+    tex = TextureSource(archives=a.iwd, loose=a.images, game=a.game, max_size=a.max_image)
     loose = []
     for path in a.iwd:
         with zipfile.ZipFile(path) as z:
@@ -318,6 +336,10 @@ def main(argv):
     with open(a.out, 'wb') as f: f.write(data)
     print(f'{a.out}: {len(data)} bytes, {len(b.enc.scripts)} script strings')
     for k, v in sorted(b.log.items()): print(f'  {k}: {v}')
+    if os.environ.get('IMAGE_REPORT'):
+        with open(os.environ['IMAGE_REPORT'], 'w') as f:
+            for r in sorted(tex.sizes, reverse=True): f.write('%d\t%s\t%dx%d\t%08x\t%d\n' % r)
+    if tex.shrunk: print(f'  images reduced to {a.max_image} by dropping mip levels: {tex.shrunk}')
     if tex.missing:
         print(f'  placeholder images: {len(tex.missing)}')
         for n, why in tex.missing: print(f'    {n} ({why})')

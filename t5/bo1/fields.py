@@ -31,6 +31,9 @@ def alias(p):
 # Script strings that the structure dump types as plain halves.
 STRINGS={'pathnode_constant_t':('targetname','script_linkName','script_noteworthy','target','animscript')}
 
+# Types the Xbox headers name differently: PC name -> Xbox name.
+XB_TYPE_ALIAS={'FlameTable':'flameTable'}
+
 def norm(t): return t.replace('const ','').strip()
 
 @lru_cache(None)
@@ -45,6 +48,7 @@ def flat(D,t):
         return sz*n,al,tuple((f'[{i}]'+(p and '.'+p),o+i*sz,s,k) for i in range(n) for p,o,s,k in lv)
     if '*' in t or '(' in t and 'unnamed' not in t: return 4,4,(('',0,4,'n'),)
     t=norm(t)
+    if D!='pc': t=XB_TYPE_ALIAS.get(t,t)
     # Vectors and matrices are unions on the PC and plain float arrays on the Xbox: both are float words.
     if t in WORDS: return PRIM[t],4,tuple((f'[{i}]',4*i,4,'n') for i in range(PRIM[t]//4))
     if t in recs or 'unnamed' in t:
@@ -76,6 +80,7 @@ def flat(D,t):
 def known(D,t):
     recs=PC if D=='pc' else XB
     b=norm(re.sub(r'(\[\d+\])+$','',t))
+    if D!='pc': b=XB_TYPE_ALIAS.get(b,b)
     return '*' in t or '(' in t or b in recs or b in PRIM
 
 @lru_cache(None)
