@@ -10,7 +10,7 @@ import zipfile
 from dataclasses import replace
 from pathlib import Path
 from .graph import Ref, Span, require
-from .iwi import decode
+from .iwi import decode, from_load_def, placeholder
 
 ROOT = Path(__file__).resolve().parents[2]
 ENCODER = ROOT / 'tools/source-driven/TextureEncode/bin/Release/net8.0/TextureEncode.exe'
@@ -25,7 +25,7 @@ class TextureSource:
         for folder in loose:
             for p in sorted(Path(folder).glob('images/*.iwi')):
                 self.index.setdefault(p.stem.lower(), (p, None))
-        names = [*archives, *(sorted(Path(game).glob('iw_*.iwd'), reverse=True) if game else [])]
+        names = [*archives, *(sorted(Path(game).glob('*.iwd'), key=lambda p: (p.name.startswith('localized'), p.name), reverse=True) if game else [])]
         for a in names:
             with zipfile.ZipFile(a) as z:
                 for n in z.namelist():
@@ -56,14 +56,25 @@ class TextureSource:
             self.proc.stdin.write(bytes(4)); self.proc.stdin.close(); self.proc.wait(); self.proc = None
 
     def image(self, s):
-        """The Xbox GfxImage for the PC record s, or None when no pixels can be found."""
+        """The Xbox GfxImage for the PC record s. Images with no pixels anywhere get a placeholder (self.missing)."""
         b = bytes(s.data)
         require(len(b) == 52, ('GfxImage', len(b)))
         name = s.string(44).decode('latin1')
-        blob = self.read(name)
-        if blob is None:
-            self.missing.append(name); return None
-        w, h, fmt, levels, cube, linear = decode(blob, b[5])
+        load = next((r.target for r in s.refs if r.at == 0), None)
+        inline = load is not None and load.data is not None and struct.unpack_from('<I', load.data, 8)[0]
+        if inline:
+            levels, flags, d3d, size = struct.unpack_from('<BB2xII', load.data)
+            data = next(bytes(r.target.data) for r in load.refs)
+            w, h = struct.unpack_from('<HH', b, 20)
+            fmt, levels, cube, linear = from_load_def(levels, flags, d3d, data[:size], w, h)
+        else:
+            blob = self.read(name)
+            try:
+                if blob is None: raise LookupError('no file')
+                w, h, fmt, levels, cube, linear = decode(blob, b[5])
+            except (LookupError, ValueError, AssertionError) as e:
+                self.missing.append((name, str(e)))
+                w, h, fmt, levels, cube, linear = placeholder(name)
         base, texture, pixels = self.encode_levels(linear, w, h, fmt, levels, cube)
         x = bytearray(156)
         x[0:52] = texture

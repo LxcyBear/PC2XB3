@@ -8,6 +8,8 @@ internal static class T4XenonTextureCodec
 {
     internal const uint Dxt1 = 0x1a200152, Dxt3 = 0x1a200153, Dxt5 = 0x1a200154, Dxn = 0x1a200171;
     internal const uint L8 = 0x28000102, Argb = 0x18280186, Xrgb = 0x28280186;
+    // Black Ops lightmaps: 5_6_5 and 16_16, as the stock console maps store them.
+    internal const uint R5G6B5 = 0x28280144, G16R16 = 0x2d200199;
     internal sealed record Encoded(byte[] Texture, byte[] Pixels, int BaseSize);
     private static int Align(int n, int alignment) => checked(n + alignment - 1) & -alignment;
 
@@ -26,6 +28,8 @@ internal static class T4XenonTextureCodec
             Argb => (1, 4, 0xc14u),
             Xrgb => (1, 4, 0x1414u),
             L8 => (1, 1, 0x1400u),
+            R5G6B5 => (1, 2, 0x1414u),
+            G16R16 => (1, 4, 0x1690u),
             _ => throw new InvalidDataException($"Unknown Xenos image format 0x{format:X8}.")
         };
         int firstPacked = levels == 1 ? levels :

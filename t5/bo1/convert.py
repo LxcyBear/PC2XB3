@@ -131,9 +131,7 @@ class Encoder:
         if t == 'XAnimParts': return self.xanim(s)
         if t == 'Material': return self.material(s)
         if t == 'GfxImage' and self.textures is not None:
-            e = self.textures.image(s)
-            require(e is not None, ('no pixels for image', s.string(44)))
-            return e
+            return self.textures.image(s)
         if t in SAME_LAYOUT: return replace(s, data=bytes(swap(b, SAME_LAYOUT[t])))
         if t == 'GfxPackedVertex': return replace(s, data=models.vertices(bytes(b)))
         if t == 'XSurfaceTri16': return replace(s, typ='unsigned short', data=bytes(swap(b, 'u16')), width=2, count=s.count*3)
