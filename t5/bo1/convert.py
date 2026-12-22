@@ -10,6 +10,7 @@ from . import scripts as gsc
 from . import xanim
 from . import materials
 from . import models
+from . import world
 from .fields import convert, plan, native_scripts, known, flat
 from .graph import Ref, Span, require
 
@@ -33,7 +34,7 @@ def swap(data, pattern='w'):
 
 BYTES = {'XString', 'const char', 'char', 'unsigned char', 'std::uint8_t', 'uint8_t', 'raw_byte', 'byte'}
 HALVES = {'std::uint16_t', 'uint16_t', 'unsigned short', 'short', 'std::int16_t', 'int16_t', 'ScriptString', 'raw_uint16'}
-XSIZE = {}
+XSIZE = {'GfxTexture': 52}
 RUNTIME_ALIGN = {}
 # Pointers to data the console version does not have: (record, offset in the PC record).
 NO_XBOX = {('XModelCollSurf_s', 0), ('XSurface', 36), ('XSurface', 44)}
@@ -117,6 +118,25 @@ class Encoder:
             refs.append(replace(r, at=at))
         return replace(s, data=head, size=128, width=128, refs=refs)
 
+    def gfxworld(self, s):
+        """Overrides for GfxWorld children whose PC types say too little: layer data, light grid rows and the
+        run-time visibility arrays."""
+        kids = {r.at: r.target for r in s.refs if r.at is not None}
+        at = lambda name: next(iter(offsets('GfxWorld', [name])))
+        layer = kids.get(at('draw.vld.data'))
+        if layer is not None and layer.data is not None:
+            self.overrides[layer] = replace(layer, data=bytes(swap(layer.data)))
+        rows, starts = kids.get(at('lightGrid.rawRowData')), kids.get(at('lightGrid.rowDataStart'))
+        if rows is not None and rows.data is not None and starts is not None:
+            st = [struct.unpack_from('<H', starts.data, i)[0] for i in range(0, len(starts.data), 2)]
+            self.overrides[rows] = replace(rows, data=world.light_grid_rows(bytes(rows.data), st))
+        for name in ('dpvs.smodelVisData', 'dpvs.surfaceVisData', 'dpvs.smodelVisDataCameraSaved', 'dpvs.surfaceVisDataCameraSaved'):
+            for o in offsets('GfxWorld', [name]):
+                v = kids.get(o)
+                if v is not None and v.data is None:
+                    n = world.vis_bits(v.size)
+                    self.overrides[v] = replace(v, typ='raw_uint128', align=128, width=4, count=n // 4, size=n)
+
     def pc(self, s):
         t, b = s.typ, s.data
         if t in BYTES: return s
@@ -133,6 +153,11 @@ class Encoder:
         if t == 'GfxImage' and self.textures is not None:
             return self.textures.image(s)
         if t in SAME_LAYOUT: return replace(s, data=bytes(swap(b, SAME_LAYOUT[t])))
+        if t == 'GfxWorldVertex': return replace(s, data=world.vertices(bytes(b)))
+        if t == 'GfxStaticModelDrawInst':
+            d = world.model_placements(bytes(b))
+            return replace(s, data=d, width=44, size=len(d), refs=[replace(r, at=r.at // 76 * 44 + 32) for r in s.refs if r.at is not None and r.at % 76 == 56] + [r for r in s.refs if r.at is None])
+        if t == 'GfxWorld': self.gfxworld(s)
         if t == 'GfxPackedVertex': return replace(s, data=models.vertices(bytes(b)))
         if t == 'XSurfaceTri16': return replace(s, typ='unsigned short', data=bytes(swap(b, 'u16')), width=2, count=s.count*3)
         if t in materials.TABLES:
@@ -170,6 +195,12 @@ class Encoder:
                     self.overrides[r.target] = replace(r.target, data=b''.join(
                         struct.pack('>H', n(struct.unpack_from('<H', v, i)[0])) for i in range(0, len(v), 2)))
         d = convert(t, b, self.sid(s.owner.zone))
+        if t == 'cplane_s':
+            # The console stores the sign bits of each normal, which the PC leaves for its loader to fill,
+            # and 8 on axial planes (type 0-2), as measured on every plane of the stock zombie_theater.
+            for i in range(0, len(d), w):
+                n = struct.unpack_from('>3f', d, i)
+                d[i+17] = sum(1 << k for k in range(3) if n[k] < 0) | (8 if d[i+16] < 3 else 0)
         colours = [f for r, f in COLOURS if r == t]
         if colours:
             # convert() keeps byte arrays in order; the console wants each 4-byte colour reversed.

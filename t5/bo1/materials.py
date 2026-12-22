@@ -26,7 +26,7 @@ def header(b, absent=()):
     require(max(order, default=-1) < b[172] or placeholder, ('state entry out of range', order, b[172]))
     x = bytearray(128)
     x[0:4] = b[0:4][::-1]; x[4:8] = b[4:8][::-1]; x[8:12] = b[8:12]
-    x[16:24] = b[16:24][::-1]; x[24:28] = b[24:28][::-1]; x[28:32] = b[28:32][::-1]
+    x[16:24] = b[16:24]; x[24:28] = b[24:28][::-1]; x[28:32] = b[28:32][::-1]
     x[32:103] = bytes(entries) if placeholder else bytes(255 if e == 255 else order.index(e) for e in entries)
     x[103], x[104], x[105], x[106], x[107] = b[170], b[171], len(order), b[173], b[174]
     for p, o in ((176, 112), (180, 116), (184, 120), (188, 124)): x[o:o+4] = b[p:p+4][::-1]
