@@ -14,7 +14,7 @@ from .iwi import decode, from_load_def, placeholder
 
 ROOT = Path(__file__).resolve().parents[2]
 ENCODER = ROOT / 'tools/source-driven/TextureEncode/bin/Release/net8.0/TextureEncode.exe'
-PIXEL_BLOCK, PIXEL_ALIGN = 5, 4096     # XFILE_BLOCK_LARGE, page aligned, as in the stock zones
+PIXEL_BLOCK, PIXEL_ALIGN = 2, 4096     # XFILE_BLOCK_DELAY (read after the zone's other data), page aligned, as stock
 
 
 class TextureSource:
@@ -79,7 +79,7 @@ class TextureSource:
         x = bytearray(156)
         x[0:52] = texture
         x[52:55] = b[4:7]                                   # mapType, semantic, category
-        x[55] = 0       # delayLoadPixels: set, the loader puts the pixels in run-time memory, not loaded from the zone
+        x[55] = 1       # delayLoadPixels: the pixels are in the zone's delay block, as in every stock in-zone image
         struct.pack_into('>I3HBB', x, 56, len(pixels), w, h, 1, levels, 0)
         struct.pack_into('<I', x, 68, base)                 # stored little-endian, as World at War's
         struct.pack_into('>I', x, 76, fmt)

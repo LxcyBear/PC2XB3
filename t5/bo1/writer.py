@@ -81,6 +81,8 @@ class Writer:
             require(e.data is None and not e.refs, (e, 'runtime data'))
             return addr
         out = self.delay if e.block == DELAY else self.main
+        if e.block == DELAY:
+            out.extend(bytes((addr - 1) % (1 << 29) - len(out)))     # alignment padding: delay data is contiguous
         at = len(out)
         require(e.data is not None and e.size == len(e.data), e)
         out.extend(e.data)

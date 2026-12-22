@@ -92,8 +92,9 @@ static class Program
     static int Main(string[] args)
     {
         if (args.Length == 3 && args[0] == "decode") return Decode(args[1], args[2]);
+        if (args.Length == 2 && args[0] == "blocks") return Decode(args[1], null);
         if (args.Length >= 3 && args[0] == "encode") return Encode(args[1], args[2], args.Length > 3 ? args[3] : null);
-        Console.Error.WriteLine("T5Zone decode <in.ff> <out.zone>\nT5Zone encode <in.zone> <out.ff> [zone name]");
+        Console.Error.WriteLine("T5Zone decode <in.ff> <out.zone>\nT5Zone blocks <in.ff>\nT5Zone encode <in.zone> <out.ff> [zone name]");
         return 2;
     }
 
@@ -105,7 +106,7 @@ static class Program
             throw new InvalidDataException("not a Black Ops Xbox 360 zone");
         string name = Encoding.ASCII.GetString(d, 28, 32).TrimEnd('\0');
         var iv = new IvTable(name);
-        using var o = File.Create(output);
+        using var o = output == null ? Stream.Null : File.Create(output);
         int pos = HeaderSize, block = 0;
         long total = 0;
         while (pos + 4 <= d.Length)
@@ -120,6 +121,7 @@ static class Program
             using (var z = new DeflateStream(new MemoryStream(data), CompressionMode.Decompress))
             {
                 var ms = new MemoryStream(); z.CopyTo(ms); total += ms.Length; ms.Position = 0; ms.CopyTo(o);
+                if (output == null) Console.WriteLine($"{block} {ms.Length} {total} {n} {DeflateBlocks(data)}");   // blocks: sizes, running total, compressed size, deflate block types
             }
             } catch (InvalidDataException) { Console.WriteLine($"block {block} (stream {block % 4}) at 0x{pos:x} does not inflate"); return 1; }
             pos += 4 + n; block++;
@@ -128,9 +130,26 @@ static class Program
         return 0;
     }
 
+    // The types of the raw deflate blocks in a stream, in order: S stored, F fixed Huffman, D dynamic Huffman.
+    static string DeflateBlocks(byte[] data)
+    {
+        var sb = new StringBuilder(); long bit = 0;
+        int Bits(int n) { int v = 0; for (int i = 0; i < n; i++, bit++) v |= ((data[bit >> 3] >> (int)(bit & 7)) & 1) << i; return v; }
+        try {
+            while (true)
+            {
+                int final = Bits(1), type = Bits(2);
+                sb.Append("SFD?"[type]);
+                if (type != 0 || final == 1) break;     // only stored blocks are cheap to skip; stop at the first other one
+                bit = (bit + 7) & ~7L; int len = data[bit >> 3] | data[(bit >> 3) + 1] << 8; bit += 32 + 8L * len;
+            }
+        } catch (IndexOutOfRangeException) { sb.Append('!'); }
+        return sb.ToString();
+    }
+
     // Writes an unsigned zone the way Wonderland's maps are written: the 36-byte zone header in the first block,
     // then the rest in pieces of 0xBFC0 bytes (the size the stock zones use), each its own raw deflate stream.
-    const int Piece = 0xBFC0, ZoneHeader = 36;
+    const int Piece = 0xBFC0, ZoneHeader = 36, MaxCompressed = 0xBD00;
     static int Encode(string input, string output, string name)
     {
         var zone = File.ReadAllBytes(input);
@@ -152,9 +171,18 @@ static class Program
         for (int pos = 0; pos < zone.Length; block++)
         {
             int n = block == 0 ? ZoneHeader : Math.Min(Piece, zone.Length - pos);
-            var ms = new MemoryStream();
-            using (var z = new DeflateStream(ms, CompressionLevel.Optimal, true)) z.Write(zone, pos, n);
-            var data = ms.ToArray();
+            byte[] data;
+            while (true)
+            {
+                var ms = new MemoryStream();
+                using (var z = new DeflateStream(ms, CompressionLevel.Optimal, true)) z.Write(zone, pos, n);
+                data = ms.ToArray();
+                // The console decrypts each block into a fixed buffer at the very end of the executable's memory
+                // (it ends at 0x84150000): a compressed block of about 48,576 bytes or more runs past it. Stock
+                // blocks stay under 48,540. A piece that compresses badly (texture pixels) is made smaller instead.
+                if (data.Length <= MaxCompressed || n <= 0x1000) break;
+                n -= 0x1000;
+            }
             int s = block % 4;
             var plain = (byte[])data.Clone();
             Salsa20.Crypt(Key, iv.Iv(s), data);
@@ -164,7 +192,10 @@ static class Program
             pos += n;
         }
         o.Write(new byte[4]);                                   // end marker
-        o.Write(new byte[(int)(-o.Position & 0x3F)]);           // zero padding to 64 bytes, as the stock zones end
+        // The reader fetches one more block for each stream after the last one, and must find a zero length there:
+        // like stock, end with 64 zero bytes, then pad to 32. With fewer it reads stale buffer data as lengths.
+        o.Write(new byte[64]);
+        o.Write(new byte[(int)(-o.Position & 0x1F)]);
         Console.WriteLine($"{name}: {block} blocks, {o.Position} bytes");
         return 0;
     }

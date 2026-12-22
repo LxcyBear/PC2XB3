@@ -1,18 +1,23 @@
 """Build an Xbox 360 Black Ops zone from a PC custom map's zones.
 
 python -m bo1.build OUT.zone NAME --pc MAP.ff MAP.jsonl [--pc MOD.ff MOD.jsonl] --stock X.zone X.jsonl [...]
-                    [--iwd FILE ...] [--images DIR ...] [--game PC_MAIN]
+                    [--base X.zone X.jsonl ...] [--iwd FILE ...] [--images DIR ...] [--game PC_MAIN]
 
 The PC zones are merged in order (the first copy of an asset wins, as the map is listed before mod.ff).
 Technique sets, which hold compiled shaders, come from the stock console zones by name. References to assets
 in other zones (names starting with a comma) use the console's own reference records where a stock zone has
-one. Everything else is converted. The output is a decoded zone: T5Zone encode turns it into a fastfile.
+one. Assets a base zone (one the game loads before every map, such as common_zombie) defines are written as
+references too, as the stock maps do: a second definition of a loaded asset hangs the console's load.
+Everything else is converted. The output is a decoded zone: T5Zone encode turns it into a fastfile.
 """
 import argparse
 import struct
+import zipfile
+import zlib
+from dataclasses import replace
 import sys
 from collections import Counter
-from .graph import Zone, Asset, KINDS, require
+from .graph import Zone, Asset, KINDS, require, key
 from .convert import Encoder
 from .writer import Writer
 from .fields import flat
@@ -41,9 +46,17 @@ def asset_refs(a):
 
 
 class Build:
-    def __init__(self, pcs, stock, textures):
+    def __init__(self, pcs, stock, textures, base=(), from_stock=(), complete_from=None, loose_scripts=()):
         self.pcs, self.stock = pcs, stock
-        self.enc = Encoder([None])
+        self.loose_scripts = loose_scripts
+        self.complete_from = complete_from
+        if complete_from is not None and getattr(complete_from, 'scripts', None):
+            self.seed_scripts = list(complete_from.scripts)
+        self.from_stock = FROM_STOCK + tuple(KINDS.index(k) for k in from_stock)
+        self.base = {(a.kind, a.name.lower()) for z in base for a in z.assets if not a.external}
+        self.base_assets = {(a.kind, a.name.lower()): a for z in base for a in z.assets if not a.external}
+        stock = [*stock, *base]
+        self.enc = Encoder(getattr(self, 'seed_scripts', None) or [None])   # testing: the stock map's table order
         self.enc.textures = textures
         self.stock_by_name = {}
         for z in stock:
@@ -55,6 +68,22 @@ class Build:
     def stock_asset(self, kind, name):
         return self.stock_by_name.get((kind, name.lower()))
 
+    def in_base(self, kind, name):
+        return (kind, name.lstrip(',').lower()) in self.base
+
+    def reference(self, a):
+        """A reference record for a (',name'): its console header with only the name kept."""
+        e = self.enc.encode(a.header)
+        name = a.name.encode()
+        refs = [r for r in e.refs if not isinstance(r.target, Asset) and r.target.data is not None
+                and bytes(r.target.data[r.delta:]).split(b'\0', 1)[0] == name]
+        require(len(refs) == 1, ('no name field', a))
+        t = refs[0].target
+        text = b',' + name + b'\0'
+        named = replace(refs[0], delta=0, target=replace(t, data=text, size=len(text), count=len(text), refs=[], owner=None))
+        header = replace(e, data=bytes(e.size), refs=[named], owner=None)
+        return Asset(a.zone, a.kind, ',' + a.name, [header])
+
     def choose(self, a):
         """The asset written for a, which may be a stock console one."""
         if a in self.alias: return self.alias[a]
@@ -63,15 +92,36 @@ class Build:
             name = a.name.lstrip(',')
             want = [a.name, name] if a.external else [name, ',' + name]
             want += [TECHSET_STANDINS[name]] if name in TECHSET_STANDINS else []
+            want = sorted(want, key=lambda n: not (n.startswith(',') and self.in_base(TECHSET, n)))
             out = next((s for n in want if (s := self.stock_asset(TECHSET, n))), None)
             require(out is not None, ('no stock technique set', a.name))
             self.log['techset from stock' if out.name.lstrip(',') == name else 'techset stand-in'] += 1
-        elif a.kind in FROM_STOCK and (s := self.stock_asset(a.kind, a.name)):
+        elif a.kind in self.from_stock and (s := self.stock_asset(a.kind, a.name)):
             out = s; self.log[KINDS[a.kind] + ' from stock'] += 1
+        elif a.external and not self.in_base(a.kind, a.name) and (s := self.stock_asset(a.kind, a.name[1:])):
+            # A reference to an asset no base zone has would load as an empty record: use a full stock definition.
+            out = s; self.log['stock definition for unresolved reference'] += 1
         elif a.external and (s := self.stock_asset(a.kind, a.name)):
             out = s; self.log['stock reference'] += 1
+        elif not a.external and self.in_base(a.kind, a.name):
+            out = self.stock_asset(a.kind, ',' + a.name) or self.reference(a)
+            self.log['reference to base zone'] += 1
+        if out.external and not self.in_base(out.kind, out.name):
+            self.log['UNRESOLVED reference (loads empty)'] += 1
+            print(f'  warning: {KINDS[out.kind]} {out.name} is not in a base zone', file=sys.stderr)
         self.alias[a] = out
         return out
+
+    def rename_configstrings(self, a):
+        """The console loads its configstring table as configStrings_360_<map>_<mode>.csv; the PC zone has the _pc_ one."""
+        if a.kind != KINDS.index('stringtable') or a.zone.xenon or '/configstrings_pc_' not in a.name.lower():
+            return
+        e = self.enc.encode(a.header)
+        r = next(r for r in e.refs if r.at == 0)
+        text = bytes(r.target.data).replace(b'_pc_', b'_360_', 1)
+        named = replace(r, target=replace(r.target, data=text, size=len(text), count=len(text), owner=None))
+        self.enc.overrides[a.header] = replace(e, refs=[named if x is r else x for x in e.refs])
+        self.log['configstrings renamed for the console'] += 1
 
     def order(self):
         """Every asset to write, dependencies first, one per identity."""
@@ -87,12 +137,46 @@ class Build:
                 self.alias[a] = self.choose(first); a = first
             c = self.choose(a)
             if c in done: return
+            if self.complete_from is None: self.rename_configstrings(c)
             done.add(c)
             for d in asset_refs(c): visit(d, depth + 1)
             roots.append(c)
         for z in self.pcs:
             for a in z.roots: visit(a)
+        for a in self.loose_rawfiles(by_id):
+            visit(a); self.log['script from iwd'] += 1
+        if self.complete_from is not None:
+            # Testing against a stock map: add every stock asset the build lacks (the console's own configstring
+            # table among them), and drop the converted PC configstring table it replaces.
+            have = {c.identity for c in roots}
+            roots = [c for c in roots if not (KINDS[c.kind] == 'stringtable' and '/configstrings_pc_' in c.name.lower())]
+            for a in self.complete_from.roots:
+                if a.identity not in have:
+                    for d in asset_refs(a): require(d.external or d.identity in have, ('stock asset needs', d))
+                    roots.append(a); have.add(a.identity); self.log['added from stock map'] += 1
         return roots
+
+    def loose_rawfiles(self, by_id):
+        """Scripts the PC game loads from the map's iwd: the console has no loose files, so each one the zones lack
+        becomes a raw file asset, made like a PC one (a copy of the zone's first raw file with this name and text)."""
+        template = next((a for z in self.pcs for a in z.roots if KINDS[a.kind] == 'rawfile' and not a.external
+                         and {r.at for r in a.header.refs} >= {0, 8}), None)
+        out = []
+        for name, text in self.loose_scripts:
+            if template is None or key(template.kind, name) in by_id or self.in_base(template.kind, name):
+                continue
+            text = text.rstrip(b'\0') + b'\0'
+            packed = zlib.compress(text)
+            buf = struct.pack('<II', len(text), len(packed)) + packed + b'\0'
+            text_name = name.encode() + b'\0'
+            h = template.header
+            refs = []
+            for r in h.refs:
+                v = text_name if r.at == 0 else buf
+                refs.append(replace(r, target=replace(r.target, data=v, size=len(v), count=len(v), refs=[])))
+            hdr = replace(h, data=struct.pack('<iIi', -1, len(buf) - 1, -1), refs=refs)
+            out.append(replace(template, name=name, spans=[hdr] + [r.target for r in refs]))
+        return out
 
     def techset_absent(self, material_out, techset):
         """Console technique slots the technique set lacks."""
@@ -109,7 +193,13 @@ class Build:
         def material(s, absent=()):
             ts = next((r.target for r in s.refs if r.at == 176 and isinstance(r.target, Asset)), None)
             if ts is not None:
-                absent = self.techset_absent(s, self.alias.get(ts, ts))
+                full = self.alias.get(ts, ts)
+                if full.external:
+                    # A reference record has no techniques of its own: its slots are those of the definition.
+                    full = self.base_assets.get((full.kind, full.name[1:].lower())) or \
+                        self.stock_asset(full.kind, full.name[1:]) or full
+                    require(not full.external, ('technique set definition not found', ts.name))
+                absent = self.techset_absent(s, full)
             return orig_material(s, absent)
         enc.material = material
         seen = set()
@@ -126,7 +216,7 @@ class Build:
         roots = self.order()
         self.prepare(roots)
         w = Writer(self.enc.encode, resolve=lambda a: self.alias.get(a, a))
-        data = w.finish(roots, self.enc.scripts)
+        data = w.finish(roots, self.enc.scripts, total_size=True)   # stock sizes count the delay data too
         self.log.update(KINDS[a.kind] for a in roots)
         return data
 
@@ -136,14 +226,25 @@ def main(argv):
     p.add_argument('out'); p.add_argument('name')
     p.add_argument('--pc', nargs=2, action='append', required=True)
     p.add_argument('--stock', nargs=2, action='append', default=[])
+    p.add_argument('--base', nargs=2, action='append', default=[])
+    p.add_argument('--complete-from', type=int, metavar='N',
+                   help='testing: add every asset of the Nth --stock zone that the build lacks')
+    p.add_argument('--from-stock', action='append', default=[], choices=KINDS,
+                   help='also take this asset kind from the stock zones by name (for testing against a stock map)')
     p.add_argument('--iwd', action='append', default=[])
     p.add_argument('--images', action='append', default=[])
     p.add_argument('--game')
     a = p.parse_args(argv)
     pcs = [Zone(ff, js) for ff, js in a.pc]
     stock = [Zone(z, js) for z, js in a.stock]
+    base = [Zone(z, js) for z, js in a.base]
     tex = TextureSource(archives=a.iwd, loose=a.images, game=a.game)
-    b = Build(pcs, stock, tex)
+    loose = []
+    for path in a.iwd:
+        with zipfile.ZipFile(path) as z:
+            loose += [(n, z.read(n)) for n in z.namelist() if n.lower().endswith(('.gsc', '.csc'))]
+    b = Build(pcs, stock, tex, base, a.from_stock, stock[a.complete_from] if a.complete_from is not None else None,
+              loose)
     try:
         data = b.run()
     finally:

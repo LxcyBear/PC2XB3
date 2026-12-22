@@ -168,6 +168,7 @@ class Encoder:
             return replace(s, data=d, width=44, size=len(d), refs=[replace(r, at=r.at // 76 * 44 + 32) for r in s.refs if r.at is not None and r.at % 76 == 56] + [r for r in s.refs if r.at is None])
         if t == 'GfxWorld': self.gfxworld(s)
         if t == 'GfxPackedVertex': return replace(s, data=models.vertices(bytes(b)))
+        if t == 'XQuat2': return replace(s, typ='short[2]', data=bytes(swap(b, 'u16')))   # 2D delta rotation frames
         if t == 'XSurfaceTri16': return replace(s, typ='unsigned short', data=bytes(swap(b, 'u16')), width=2, count=s.count*3)
         if t in materials.TABLES:
             return replace(s, data=bytes(swap(b, materials.TABLES[t])), align=16 if t == 'MaterialConstantDef' else s.align)
@@ -189,7 +190,7 @@ class Encoder:
                 v = r.target.data if r.at == 8 else None
                 if v is not None and len(v) >= 11 and struct.unpack_from('<I', v, 4)[0] == len(v) - 9 and v[8] == 0x78:
                     if name.endswith((b'.gsc', b'.csc')):
-                        body = gsc.pack(gsc.strip(zlib.decompress(bytes(v[8:-1]))))
+                        body = gsc.pack(gsc.strip(zlib.decompress(bytes(v[8:-1])).rstrip(b'\0')) + b'\0')   # text, then its zero, as stock
                         struct.pack_into('<I', b := bytearray(b), 4, len(body) - 1)   # len excludes the final zero
                     else:
                         body = struct.pack('>II', *struct.unpack_from('<II', v)) + bytes(v[8:])
