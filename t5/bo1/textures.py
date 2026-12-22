@@ -78,12 +78,13 @@ class TextureSource:
         base, texture, pixels = self.encode_levels(linear, w, h, fmt, levels, cube)
         x = bytearray(156)
         x[0:52] = texture
-        x[52:56] = b[4:8]                                   # mapType, semantic, category, delayLoadPixels
+        x[52:55] = b[4:7]                                   # mapType, semantic, category
+        x[55] = 0       # delayLoadPixels: set, the loader puts the pixels in run-time memory, not loaded from the zone
         struct.pack_into('>I3HBB', x, 56, len(pixels), w, h, 1, levels, 0)
         struct.pack_into('<I', x, 68, base)                 # stored little-endian, as World at War's
         struct.pack_into('>I', x, 76, fmt)
         x[148:152] = b[44:48][::-1]
         x[152:156] = b[48:52][::-1]                         # hash
         px = Span('unsigned char', PIXEL_BLOCK, PIXEL_ALIGN, len(pixels), 1, len(pixels), pixels)
-        refs = [Ref(72, px), *[replace(r, at=148) for r in s.refs if r.at == 44]]
+        refs = [*[replace(r, at=148) for r in s.refs if r.at == 44], Ref(72, px)]     # loader order: name, then pixels
         return replace(s, data=bytes(x), size=156, width=156, refs=refs)

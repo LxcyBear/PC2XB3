@@ -32,7 +32,7 @@ def swap(data, pattern='w'):
     return b
 
 
-BYTES = {'XString', 'const char', 'char', 'unsigned char', 'std::uint8_t', 'uint8_t', 'raw_byte', 'byte'}
+BYTES = {'snd_align_char', 'XString', 'const char', 'char', 'unsigned char', 'std::uint8_t', 'uint8_t', 'raw_byte', 'byte'}
 HALVES = {'std::uint16_t', 'uint16_t', 'unsigned short', 'short', 'std::int16_t', 'int16_t', 'ScriptString', 'raw_uint16'}
 XSIZE = {'GfxTexture': 52}
 RUNTIME_ALIGN = {}
@@ -149,6 +149,15 @@ class Encoder:
             w = XSIZE.get(t) or (plan(t)[1] if known('pc', t) else s.width)
             return replace(s, width=w, size=w*s.count, align=RUNTIME_ALIGN.get(t, s.align))
         if t == 'XAnimParts': return self.xanim(s)
+        # Root motion: a part header of one half and two bytes, then frames as byte or half vectors.
+        # These are loaded in pieces: a 4-byte head, then the rest of the record as a continuation.
+        if t in ('XAnimPartTrans', 'XAnimDeltaPartQuat'):
+            d = bytearray(b); d[0:2] = d[1::-1][:2]
+            d[4:] = swap(d[4:]) if len(d) > 4 else b''
+            return replace(s, data=bytes(d))
+        if t in ('XAnimPartTransFrames', 'XAnimDeltaPartQuatDataFrames'): return replace(s, data=bytes(swap(b)))
+        if t == 'ByteVec': return s
+        if t == 'UShortVec': return replace(s, data=bytes(swap(b, 'u16')))
         if t == 'Material': return self.material(s)
         if t == 'GfxImage' and self.textures is not None:
             return self.textures.image(s)
