@@ -3,7 +3,7 @@ import io, struct, sys, tempfile, unittest
 from types import SimpleNamespace
 from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
-sys.path[:0] = [str(ROOT), str(ROOT/'tools/source-driven'), str(ROOT/'tools/oat-xenon')]
+sys.path[:0] = [str(ROOT), str(ROOT/'tools/source-driven'), str(ROOT/'tools/oat-xenon'), str(ROOT/'t5')]
 from PIL import Image
 from map_listing import CREDIT, listing
 from t4.graph import Ref, Span
@@ -166,6 +166,28 @@ class BlackOps(unittest.TestCase):
             for n in ('mod', 'zombie_x', 'zombie_x_patch', 'other'): (Path(d)/(n + '.ff')).touch()
             self.assertEqual([f.stem for f in blackops.sources(Path(d)/'zombie_x.ff')], ['zombie_x_patch', 'zombie_x', 'mod'])
 
+    def test_sound_lengths_and_loops(self):
+        from bo1 import sounds
+        pcm = sounds.decode(sounds.ADPCM, 24000, 1, 0, bytes(262 * 4))       # four silent blocks that do not say their length
+        self.assertEqual(len(pcm), 4 * 512 * 2 * 2)
+        name = Span('XString', 4, 1, 1, 6, 6, b'a.wav\0')
+        s = Span('LoadedSound', 4, 4, 1, 60, 60, bytes(60), refs=[Ref(0, name)])
+        x = sounds.SoundSource().silence(s, 'test'); v = struct.unpack('>15I', x.data)
+        self.assertEqual((v[2], v[8], v[10], v[13]), (1024, sounds.XMA, 0, len(x.refs[2].target.data)))
+        self.assertEqual((x.string(0), len(x.refs[1].target.data)), (b'a.xm4', 4 * v[11]))
+
+    def test_sound_pack(self):
+        from bo1 import sounds
+        a, b = b'a' * 4096, b'b' * 2048
+        source = sounds.SoundSource(); s = Span('StreamedSound', 4, 4, 1, 8, 8, bytes(8), refs=[Ref(0, Span('XString', 4, 1, 1, 6, 6, b'a.wav\0'))])
+        for k, d in (('a', a), ('b', b), ('a', a)): x = source.streamed(s, k, 2, 1, 100, d)
+        self.assertEqual(x.data[8:].hex(), '00001000' '00000064' '03000000' 'bb80' '02' '01')
+        self.assertEqual(len(source.pack_data), 2)          # the same audio is stored once
+        pack = sounds.pack_file(source.pack_data); head = struct.unpack_from('>9I', pack)
+        self.assertEqual((head[0], *head[3:]), (0x70616b32, 2, 2048, 2048, 0, 1, 3))
+        self.assertEqual((pack[head[7]*2048:][:4096], pack[head[8]*2048:]), (a, b))
+        self.assertEqual(len(sounds.pack_file([])), 2048)
+
     def test_arena_values_stay_on_one_line(self):
         text = blackops.arena('zombie_x', dict(longname='The "Best"\nMap', author=''))
         self.assertIn('longname\t\t"The Best Map"', text); self.assertNotIn('author', text)
@@ -182,7 +204,7 @@ class Window(unittest.TestCase):
         finally: gui.App.look_for_update = look
         try:
             app.withdraw(); self.assertIsNone(app.menu); menus = []
-            for game, folders in zip(gui.GAMES, ({'pc', 'xbox', 'codxe_patch', 'sdk'}, {'pc', 'xbox', 'key'})):
+            for game, folders in zip(gui.GAMES, ({'pc', 'xbox', 'codxe_patch', 'sdk'}, {'pc', 'xbox', 'key', 'sdk'})):
                 app.open(game); app.update_idletasks(); menus.append(app.menu)
                 self.assertEqual((app.menu.game, set(app.menu.paths)), (game, folders))
                 self.assertLessEqual(app.menu.go.winfo_rooty() + app.menu.go.winfo_reqheight(), app.winfo_rooty() + app.winfo_height())

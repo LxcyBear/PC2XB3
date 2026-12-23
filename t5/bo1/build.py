@@ -15,6 +15,7 @@ import os
 import struct
 import zipfile
 import zlib
+from pathlib import Path
 from dataclasses import replace
 import sys
 from collections import Counter
@@ -23,14 +24,14 @@ from .convert import Encoder
 from .writer import Writer
 from .fields import flat
 from .textures import TextureSource
+from .sounds import SoundSource, pack_file
 from .iwi import decode
 
 TECHSET = KINDS.index('techniqueset')
 IMAGE = KINDS.index('image')
 MATERIAL = KINDS.index('material')
-# Kinds taken from the stock console zones by name when they have them: compiled shaders, and sound banks,
-# whose audio is in console formats.
-FROM_STOCK = (TECHSET, KINDS.index('sound'))
+# Kinds taken from the stock console zones by name when they have them: compiled shaders.
+FROM_STOCK = (TECHSET,)
 # Technique sets no stock zone has, and the stock one to use instead.
 # Technique sets no stock console zone has (DLC or PC only): the nearest stock one. Most add a specular slot.
 TECHSET_STANDINS = {
@@ -69,8 +70,8 @@ def asset_refs(a):
 
 
 class Build:
-    def __init__(self, pcs, stock, textures, base=(), from_stock=(), complete_from=None, loose_scripts=()):
-        self.pcs, self.stock = pcs, stock
+    def __init__(self, pcs, stock, textures, base=(), from_stock=(), complete_from=None, loose_scripts=(), sounds=None, name='map'):
+        self.pcs, self.stock, self.name = pcs, stock, name
         self.loose_scripts = loose_scripts
         self.complete_from = complete_from
         if complete_from is not None and getattr(complete_from, 'scripts', None):
@@ -81,6 +82,8 @@ class Build:
         stock = [*stock, *base]
         self.enc = Encoder(getattr(self, 'seed_scripts', None) or [None])   # testing: the stock map's table order
         self.enc.textures = self.textures = textures
+        self.enc.sounds = self.sounds = sounds
+        for z in stock: sounds and sounds.add_stock(z)
         self.stock_by_name = {}
         for z in stock:
             for a in z.assets:
@@ -147,13 +150,6 @@ class Build:
             self.log['techset from stock' if out.name.lstrip(',') == name else 'techset stand-in'] += 1
         elif a.kind in self.from_stock and (s := self.stock_asset(a.kind, a.name)):
             out = s; self.log[KINDS[a.kind] + ' from stock'] += 1
-        elif KINDS[a.kind] == 'sound' and not a.external and \
-                (s := self.stock_asset(a.kind, 'zmb_theater.' + a.name.rsplit('.', 1)[-1])):
-            # The map's own sound bank: its audio is not converted yet. Stock Kino's bank of the same kind (all,
-            # english) stands in, so the map loads with the standard zombie sounds and without its own.
-            out = s; self.log['SOUND BANK STAND-IN (map audio not converted)'] += 1
-            print(f'  warning: sound bank {a.name} replaced by {s.name}: the map\'s own audio is not converted',
-                  file=sys.stderr)
         elif a.external and not self.in_base(a.kind, a.name) and (s := self.stock_asset(a.kind, a.name[1:])):
             # A reference to an asset no base zone has would load as an empty record: use a full stock definition.
             out = s; self.log['stock definition for unresolved reference'] += 1
@@ -297,6 +293,8 @@ class Build:
 
     def run(self):
         roots = self.order()
+        if self.sounds: self.sounds.add_banks([a for a in roots if KINDS[a.kind] == 'sound' and not a.external and not a.zone.xenon])
+        if self.sounds and self.sounds.pack_data: roots.insert(0, self.sounds.pack_index(self.pcs[0], self.name + '_snd'))
         self.prepare(roots)
         w = Writer(self.enc.encode, resolve=lambda a: self.alias.get(a, a))
         data = w.finish(roots, self.enc.scripts, total_size=True)   # stock sizes count the delay data too
@@ -317,6 +315,8 @@ def main(argv):
     p.add_argument('--iwd', action='append', default=[])
     p.add_argument('--images', action='append', default=[])
     p.add_argument('--game')
+    p.add_argument('--encoder', help='XMA2 stream encoder, made from the Xbox 360 SDK. Without it the map\'s own sounds are silent')
+    p.add_argument('--audio-cache', default='.cache/bo1/audio', help='folder for encoded sounds')
     p.add_argument('--summary', help='file for a few lines about what could not be converted')
     p.add_argument('--max-image', type=int, help='largest image side kept (mip levels dropped above it)')
     a = p.parse_args(argv)
@@ -329,22 +329,30 @@ def main(argv):
         with zipfile.ZipFile(path) as z:
             loose += [(n, z.read(n)) for n in z.namelist() if n.lower().endswith(('.gsc', '.csc'))]
     b = Build(pcs, stock, tex, base, a.from_stock, stock[a.complete_from] if a.complete_from is not None else None,
-              loose)
+              loose, SoundSource(a.encoder, a.audio_cache, a.iwd, a.game), a.name)
     try:
         data = b.run()
     finally:
         tex.close()
     with open(a.out, 'wb') as f: f.write(data)
+    for kind, entries in (('all', b.sounds.pack_data), ('english', [])):
+        pack = Path(a.out).with_name(f'{a.name}_snd.{kind}.pak')
+        pack.unlink(missing_ok=True)
+        if b.sounds.pack_data: pack.write_bytes(pack_file(entries))      # the game opens both
     print(f'{a.out}: {len(data)} bytes, {len(b.enc.scripts)} script strings')
-    for k, v in sorted(b.log.items()): print(f'  {k}: {v}')
+    for k, v in sorted({**b.log, **b.sounds.log, 'silent sounds': len(b.sounds.silent)}.items()): print(f'  {k}: {v}')
     if os.environ.get('IMAGE_REPORT'):
         with open(os.environ['IMAGE_REPORT'], 'w') as f:
             for r in sorted(tex.sizes, reverse=True): f.write('%d\t%s\t%dx%d\t%08x\t%d\n' % r)
     if tex.shrunk: print(f'  images reduced to {a.max_image} by dropping mip levels: {tex.shrunk}')
     if a.summary:
         lines = []
-        if any(k.startswith('SOUND BANK') for k in b.log):
-            lines.append("the map's own sounds are not converted yet, so it plays with the stock zombie sounds")
+        own, silent = b.sounds.log.get("the map's own sounds", 0), b.sounds.silent
+        if own: lines.append(f"{own} of the map's own sounds were converted")
+        if silent and not b.sounds.encoder:
+            lines.append(f"warning: {len(silent)} of the map's own sounds are silent, because the Xbox 360 SDK's encoder is not there")
+        elif silent:
+            lines.append(f'{len(silent)} sounds could not be converted and are silent: ' + ', '.join(f'{n} ({w})' for n, w in silent[:3]) + (' and more' if len(silent) > 3 else ''))
         if tex.missing:
             lines.append(f'{len(tex.missing)} pictures were not found and are left plain: '
                          + ', '.join(n for n, _ in tex.missing[:4]) + (' and more' if len(tex.missing) > 4 else ''))

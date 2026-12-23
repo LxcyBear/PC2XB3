@@ -23,11 +23,20 @@ IMPORTS = {
 }
 
 
-def build(sdk, out, stream=False):
+# encode2.obj passes its XMA2 block size, 4 KB, as a stack argument: mov dword ptr [rsp+20h], 4
+BLOCK_ARGUMENT = bytes.fromhex('c7442420')
+
+
+def build(sdk, out, stream=False, block_kb=4):
     parts = [HERE/'prebuilt'/(n + '.obj') for n in ('startup', 'encode2' if stream else 'encode1')]
+    if block_kb != 4:       # Black Ops has 8 KB blocks
+        code, old = parts[1].read_bytes(), BLOCK_ARGUMENT + (4).to_bytes(4, 'little')
+        if not stream or code.count(old) != 1: raise SystemExit('the block size can only be set for --stream')
+        parts[1] = Path(str(out) + '.obj'); parts[1].write_bytes(code.replace(old, BLOCK_ARGUMENT + block_kb.to_bytes(4, 'little')))
     temp = Path(str(out) + '.tmp')
     link(parts, (Path(sdk)/LIBRARY).read_bytes(), {d: s.split() for d, s in IMPORTS.items()}, temp)
     os.replace(temp, out)
+    if block_kb != 4: parts[1].unlink()
 
 
 if __name__ == '__main__':
@@ -35,5 +44,6 @@ if __name__ == '__main__':
     cli.add_argument('sdk', type=Path)
     cli.add_argument('output', type=Path)
     cli.add_argument('--stream', action='store_true', help='XMA2 streams instead of XMA1 samples')
+    cli.add_argument('--block-kb', type=int, default=4, help='XMA2 block size')
     args = cli.parse_args()
-    build(args.sdk, args.output, args.stream)
+    build(args.sdk, args.output, args.stream, args.block_kb)

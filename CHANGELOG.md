@@ -3,7 +3,7 @@
 ## Unreleased
 
 - PC2XB3 starts by asking which game your maps are from: **World at War** or **Black Ops**. Each has its own menu, folders and settings, and **Change Game** goes back
-- Black Ops zombie maps can be converted, for CoD Xe's Black Ops module. This is new: a map's own sounds are replaced with stock ones, the loading screen is Kino der Toten's, and large maps don't load yet
+- Black Ops zombie maps can be converted, for CoD Xe's Black Ops module. A map's own sounds need the Xbox 360 SDK, as for World at War. This is new: the loading screen is Kino der Toten's, and large maps don't load yet
 - `pc2xb3-cli bo1 setup`, `check`, `list` and `convert` do the same on the command line
 
 ## 0.1.0-beta.5

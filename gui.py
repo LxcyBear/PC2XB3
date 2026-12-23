@@ -99,7 +99,7 @@ class Menu(ttk.Frame):
         if self.tool.CONFIG.exists():
             for k, v in json.loads(self.tool.CONFIG.read_text('utf8')).items():
                 if k in self.paths: self.paths[k].set(v)
-        sdk = 'sdk' in self.paths and pc2xb3.find_sdk()
+        sdk = pc2xb3.find_sdk()
         if sdk: self.paths['sdk'].set(str(sdk))
 
     def refresh(self):

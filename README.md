@@ -48,7 +48,7 @@ You need your own PC copy, your own Xbox 360 copy extracted to a folder, CoD Xe 
 
 Pick **Black Ops** when PC2XB3 starts, choose the two folders and the key file, and press **Configure Tool**. Then add and convert maps as for World at War. Finished maps are in `output/Black Ops`. Copy a map's folder into the `usermaps` folder of CoD Xe's Black Ops folder (`_codxe/games/t5/usermaps/` on the Xbox 360, `plugins/41560855/_codxe/usermaps/` in Xenia). The map appears under **Custom Maps** in the zombies map list.
 
-- A map's own sounds are not converted yet. Stock zombie sounds play instead
+- A map's own sounds need the Xbox 360 SDK's encoder, as for World at War. Without it they are silent, and stock sounds still play
 - Every map has Kino der Toten's loading screen
 - Pictures from the downloadable maps, such as those of PhD Flopper, Stamin-Up and Deadshot, are left plain
 - Large maps don't load yet. They get a red X

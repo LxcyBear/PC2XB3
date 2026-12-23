@@ -60,6 +60,7 @@ class Encoder:
         self.overrides = {}
         self.memo = {}
         self.textures = None     # bo1.textures.TextureSource, for images
+        self.sounds = None       # bo1.sounds.SoundSource, for sound banks
 
     def sid(self, zone):
         m = self.maps.get(zone)
@@ -161,6 +162,7 @@ class Encoder:
         if t == 'Material': return self.material(s)
         if t == 'GfxImage' and self.textures is not None:
             return self.textures.image(s)
+        if t in ('LoadedSound', 'StreamedSound') and self.sounds is not None: return self.sounds.convert(s)
         if t in SAME_LAYOUT: return replace(s, data=bytes(swap(b, SAME_LAYOUT[t])))
         if t == 'GfxWorldVertex': return replace(s, data=world.vertices(bytes(b)))
         if t == 'GfxStaticModelDrawInst':
@@ -220,4 +222,7 @@ class Encoder:
             for i in range(0, len(d), w):
                 for o in starts:
                     d[i+o:i+o+4] = d[i+o:i+o+4][::-1]
+        if self.sounds is not None:
+            if t == 'SoundFile': d = self.sounds.file(s, d)
+            if t == 'SndBank': d = self.sounds.pack(s.string(0).decode('latin1'), d)
         return replace(s, data=bytes(d), size=len(d), width=w, refs=refs)

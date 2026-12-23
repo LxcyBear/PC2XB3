@@ -1,6 +1,6 @@
 """The Black Ops half of PC2XB3: the same steps as the World at War half, with this game's files and tools.
 
-  bo1 setup --pc PC_GAME --xbox XBOX_GAME --key KEY_FILE      once
+  bo1 setup --pc PC_GAME --xbox XBOX_GAME --key KEY_FILE [--sdk XBOX_360_SDK]      once
   bo1 check                                                   is everything in place?
   bo1 list FOLDER                                             maps found in a folder
   bo1 convert MAP [MAP ...] [--title T --author A]            a mod folder or its map .ff
@@ -9,7 +9,7 @@ import hashlib, importlib.util, json, os, re, shutil, struct, sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import pc2xb3
-from pc2xb3 import EXE, FROZEN, ROOT, arena_title, file_hash, maps_in, run, script, stop, unpacked
+from pc2xb3 import AUDIO, EXE, FROZEN, ROOT, arena_title, file_hash, find_sdk, maps_in, run, script, stop, unpacked
 
 T5 = ROOT/'t5'
 CONFIG = ROOT/'pc2xb3-bo1.json'
@@ -24,7 +24,11 @@ LOADING = 'zombie_theater_load.bik'
 CREDIT = 'Converted Using PC2XB3 made by Lxcy'      # as in tools/source-driven/map_listing.py
 FOLDERS = (('pc', 'PC Black Ops', 'The folder with BlackOps.exe, main and zone'),
            ('xbox', 'Xbox 360 Black Ops', 'The extracted game: default.xex, common_zombie.ff and so on'),
-           ('key', 'Zone key file', 'A text file with the 64 character key that Xbox 360 Black Ops fast files are locked with'))
+           ('key', 'Zone key file', 'A text file with the 64 character key that Xbox 360 Black Ops fast files are locked with'),
+           ('sdk', 'Xbox 360 SDK (optional)', "Needed for the map authors' own sounds"))
+ENCODER = 'bo1-encoder.exe'         # made from the SDK by setup: World at War's stream encoder with 8 KB blocks
+NO_SOUND = ("warning: without the Xbox 360 SDK, the map authors' own sounds are silent. Stock sounds still work. "
+            'Run setup again with --sdk to include them')
 # Unpacked size in MB of a map's PC fast files. The largest that has run is 43 (Perk Hall), 171 did not load (Derberg).
 PROVEN, TOO_LARGE = 43, 171
 # The part of a converted map that stays in main memory, in MB. Stock maps use up to 77, and 84 did not load.
@@ -77,12 +81,19 @@ def prerequisites(paths):
     yield 'Xbox 360 Black Ops', 'MISSING' if bad else 'OK', bad or str(xbox)
     bad = 'file not chosen' if not key else '' if read_key(key) else 'the file must hold the 64 character key and nothing else'
     yield 'Zone key', 'MISSING' if bad else 'OK', bad
+    sdk = paths.get('sdk')
+    if (AUDIO/ENCODER).is_file(): yield 'Sound encoder', 'OK', ''
+    elif sdk and has_encoder(sdk): yield 'Xbox 360 SDK', 'OK', str(sdk)
+    else: yield 'Xbox 360 SDK', 'WARNING', "not found, so the map authors' own sounds are silent. Stock sounds still work"
     used = settings() if CONFIG.exists() else {}
     if not used: bad = 'not done yet'
     elif any(paths.get(k) and os.path.normcase(paths[k]) != os.path.normcase(v) for k, v in used.items()): bad = 'the folders have changed since the last setup'
     elif unbuilt() or not all((used['xbox']/(n + '.ff')).is_file() and all(p.is_file() for p in stock_files(used['xbox']/(n + '.ff'))) for n in BASE + STOCK): bad = 'not complete'
     else: bad = ''
     yield 'Setup', 'MISSING' if bad else 'OK', bad
+
+
+def has_encoder(sdk): return (sdk/'lib/x64/vs2010/xmaencoder.lib').is_file()
 
 
 def observer_id(family):
@@ -130,6 +141,12 @@ def setup(args):
     if missing: stop('missing:\n  ' + '\n  '.join(missing))
     use_key(paths)
     for project in unbuilt(): print('building', project.name, flush=True); run('dotnet', 'build', '-c', 'Release', project, quiet=True)
+    sdk = args.sdk or find_sdk()
+    if sdk and not (AUDIO/ENCODER).exists():
+        if not has_encoder(sdk): stop(f'{sdk} has no lib/x64/vs2010/xmaencoder.lib. Reinstall the Xbox 360 SDK with its Windows x64 libraries')
+        AUDIO.mkdir(parents=True, exist_ok=True); print('making', ENCODER, flush=True)
+        script(ROOT/'tools/oat-xenon/xma/build_encoder.py', sdk.resolve(), AUDIO/ENCODER, '--stream', '--block-kb', '8', quiet=True)
+    elif not (AUDIO/ENCODER).exists(): print(NO_SOUND)
     print('reading the stock game files', flush=True)
     files = [paths['xbox']/(n + '.ff') for n in BASE + STOCK]
     with ThreadPoolExecutor(3) as pool:
@@ -140,7 +157,7 @@ def setup(args):
 
 def check(_):
     missing = 0
-    for name, state, detail in prerequisites(settings() if CONFIG.exists() else {}):
+    for name, state, detail in prerequisites(dict(settings() if CONFIG.exists() else {}, sdk=find_sdk())):
         print(f'{name}: {state}' + (f' ({detail})' if detail else '')); missing += state == 'MISSING'
     if missing: stop('not ready')
     print('PC2XB3', pc2xb3.VERSION, 'is ready for Black Ops')
@@ -198,12 +215,16 @@ def convert_one(args, source):
     for i, pair in enumerate(zones): options += ['--base' if i < len(BASE) else '--stock', *pair]
     # Like the game, a later archive's files win over an earlier one's.
     for archive in sorted(folder.glob('*.iwd'), reverse=True): options += ['--iwd', archive]
-    script(T5/'convert_zone.py', zone, name, *options, '--images', folder, '--game', paths['pc']/'main', '--summary', work/'summary.txt', quiet=True)
+    script(T5/'convert_zone.py', zone, name, *options, '--images', folder, '--game', paths['pc']/'main', *(['--encoder', AUDIO/ENCODER] if (AUDIO/ENCODER).is_file() else []), '--audio-cache', CACHE/'audio', '--summary', work/'summary.txt', quiet=True)
     for line in (work/'summary.txt').read_text('utf8').splitlines(): print('  ' + line, flush=True)
     with zone.open('rb') as f: main = struct.unpack('>9I', f.read(36))[6] / 2**20
     if main > MEMORY: print(f'  warning: the map needs {main:.0f} MB of main memory. Stock maps use up to {MEMORY} MB, so it may not load', flush=True)
     out = args.out.resolve()/name; out.mkdir(parents=True, exist_ok=True); part = work/(name + '.ff')
     run(zone_tool(), 'encode', zone, part, name, quiet=True); shutil.move(part, out/(name + '.ff')); zone.unlink()
+    for kind in ('all', 'english'):       # the map's own streamed sounds
+        pack = f'{name}_snd.{kind}.pak'
+        if (work/pack).is_file(): shutil.move(work/pack, out/pack)
+        else: (out/pack).unlink(missing_ok=True)      # of an earlier conversion
     shutil.copy2(paths['xbox']/LOADING, out/(name + '_load.bik'))
     text = f'{args.description.strip()} {CREDIT}'.strip()
     (out/'map.arena').write_text(arena(name, dict(longname=title, author=args.author, revision=args.map_version, description=text)), 'utf8')
@@ -219,6 +240,7 @@ def add_commands(sub):
     s.add_argument('--pc', type=Path, required=True, help='PC game folder with main/ and zone/')
     s.add_argument('--xbox', type=Path, required=True, help='extracted Xbox 360 game folder with the .ff files')
     s.add_argument('--key', type=Path, required=True, help='text file with the 64 character key of the Xbox 360 fast files')
+    s.add_argument('--sdk', type=Path, help="Xbox 360 SDK folder, for the map authors' own sounds. Found by itself when installed")
     sub.add_parser('check', help='check that everything is in place').set_defaults(go=check)
     l = sub.add_parser('list', help='list the maps in a folder'); l.set_defaults(go=list_maps); l.add_argument('folder', type=Path)
     c = sub.add_parser('convert', help='convert one or more maps'); c.set_defaults(go=convert)
