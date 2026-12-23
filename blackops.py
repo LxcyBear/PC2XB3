@@ -1,0 +1,228 @@
+"""The Black Ops half of PC2XB3: the same steps as the World at War half, with this game's files and tools.
+
+  bo1 setup --pc PC_GAME --xbox XBOX_GAME --key KEY_FILE      once
+  bo1 check                                                   is everything in place?
+  bo1 list FOLDER                                             maps found in a folder
+  bo1 convert MAP [MAP ...] [--title T --author A]            a mod folder or its map .ff
+"""
+import hashlib, importlib.util, json, os, re, shutil, struct, sys
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+import pc2xb3
+from pc2xb3 import EXE, FROZEN, ROOT, arena_title, file_hash, maps_in, run, script, stop, unpacked
+
+T5 = ROOT/'t5'
+CONFIG = ROOT/'pc2xb3-bo1.json'
+CACHE = ROOT/'.cache/bo1'
+OUTPUT = ROOT/'output/Black Ops'
+OBSERVERS = T5/'schema/prebuilt'
+# Zones the game loads before every zombies map, then the ones that lend compiled shaders and stock assets.
+BASE = ('common_zombie', 'code_post_gfx')
+STOCK = ('zombie_pentagon', 'zombie_theater', 'flashpoint', 'mp_duga')
+# The console plays <map>_load.bik while a map loads and waits forever without one. PC videos stall it.
+LOADING = 'zombie_theater_load.bik'
+CREDIT = 'Converted Using PC2XB3 made by Lxcy'      # as in tools/source-driven/map_listing.py
+FOLDERS = (('pc', 'PC Black Ops', 'The folder with BlackOps.exe, main and zone'),
+           ('xbox', 'Xbox 360 Black Ops', 'The extracted game: default.xex, common_zombie.ff and so on'),
+           ('key', 'Zone key file', 'A text file with the 64 character key that Xbox 360 Black Ops fast files are locked with'))
+# Unpacked size in MB of a map's PC fast files. The largest that has run is 43 (Perk Hall), 171 did not load (Derberg).
+PROVEN, TOO_LARGE = 43, 171
+# The part of a converted map that stays in main memory, in MB. Stock maps use up to 77, and 84 did not load.
+MEMORY = 77
+
+
+PROJECTS = (T5/'T5Zone', ROOT/'tools/source-driven/TextureEncode')
+
+
+def helper(project):
+    """A helper program: ready made in a release, built by setup in a copy that runs from source."""
+    ready = ROOT/'bin'/(project.name + EXE)
+    return ready if ready.is_file() else project/'bin/Release/net8.0'/(project.name + EXE)
+
+
+def zone_tool(): return helper(PROJECTS[0])
+
+
+def unbuilt(): return [p for p in PROJECTS if not helper(p).is_file()]
+
+
+def read_key(path):
+    """The key as text, or None when the file does not hold one."""
+    try: text = Path(path).read_text('utf8').strip()
+    except (OSError, UnicodeDecodeError): return None
+    return text if re.fullmatch('[0-9a-fA-F]{64}', text) else None
+
+
+def settings():
+    if not CONFIG.exists(): stop('run setup for Black Ops first')
+    return {k: Path(v) for k, v in json.loads(CONFIG.read_text('utf8')).items()}
+
+
+def missing_files(folder, names):
+    gone = [n for n in names if not (folder/n).is_file()]
+    return gone and 'not found: ' + ', '.join(gone[:4]) + (f' and {len(gone)-4} more' if len(gone) > 4 else '')
+
+
+def prerequisites(paths):
+    """(name, 'OK', 'MISSING' or 'WARNING', detail) for everything a conversion needs. paths may lack entries."""
+    path = str(ROOT/'bin') + os.pathsep + os.environ.get('PATH', '')
+    gone = [t for t in ['node'] + (['dotnet'] if unbuilt() else []) if not shutil.which(t, path=path)]
+    gone += [n for n in ('T5.wasm', 'T5Xenon.wasm') if not (OBSERVERS/n).is_file()]
+    if not FROZEN and not importlib.util.find_spec('PIL'): gone.append('Pillow (pip install -r requirements.txt)')
+    yield 'Converter tools', 'MISSING' if gone else 'OK', 'not found: ' + ', '.join(gone) if gone else ''
+    pc, xbox, key = (paths.get(k) for k in ('pc', 'xbox', 'key'))
+    bad = 'folder not chosen' if not pc else missing_files(pc, ['BlackOps.exe']) or ('' if list((pc/'main').glob('*.iwd')) else 'not found: main/*.iwd')
+    yield 'PC Black Ops', 'MISSING' if bad else 'OK', bad or str(pc)
+    bad = 'folder not chosen' if not xbox else missing_files(xbox, [n + '.ff' for n in BASE + STOCK] + [LOADING])
+    yield 'Xbox 360 Black Ops', 'MISSING' if bad else 'OK', bad or str(xbox)
+    bad = 'file not chosen' if not key else '' if read_key(key) else 'the file must hold the 64 character key and nothing else'
+    yield 'Zone key', 'MISSING' if bad else 'OK', bad
+    used = settings() if CONFIG.exists() else {}
+    if not used: bad = 'not done yet'
+    elif any(paths.get(k) and os.path.normcase(paths[k]) != os.path.normcase(v) for k, v in used.items()): bad = 'the folders have changed since the last setup'
+    elif unbuilt() or not all((used['xbox']/(n + '.ff')).is_file() and all(p.is_file() for p in stock_files(used['xbox']/(n + '.ff'))) for n in BASE + STOCK): bad = 'not complete'
+    else: bad = ''
+    yield 'Setup', 'MISSING' if bad else 'OK', bad
+
+
+def observer_id(family):
+    return hashlib.sha256((OBSERVERS/(family + '.wasm')).read_bytes()).hexdigest()[:8]
+
+
+def stock_files(f):
+    """Where the unpacked copy of a console fast file and its layout are kept."""
+    name = f'{f.stem}-{file_hash(f)[:12]}'
+    return CACHE/'zones'/(name + '.zone'), CACHE/'zones'/f'{name}-{observer_id("T5Xenon")}.jsonl'
+
+
+def observe(family, source, out):
+    """Write the layout of a zone. It appears under its name only when it is complete."""
+    part = out.with_name(f'{out.name}.part'); part.unlink(missing_ok=True)
+    run('node', T5/'schema/observe.mjs', family, source, part, OBSERVERS, quiet=True)
+    part.replace(out)
+
+
+def read_stock(f):
+    zone, layout = stock_files(f); zone.parent.mkdir(parents=True, exist_ok=True)
+    if not zone.is_file():
+        part = zone.with_name('part-' + zone.name)
+        run(zone_tool(), 'decode', f, part, quiet=True); part.replace(zone)
+    if not layout.is_file(): observe('T5Xenon', zone, layout)
+    return zone, layout
+
+
+def read_pc(f):
+    layout = CACHE/'zones'/f'{f.stem}-{file_hash(f)[:12]}-{observer_id("T5")}.jsonl'; layout.parent.mkdir(parents=True, exist_ok=True)
+    if not layout.is_file(): observe('T5', f, layout)
+    return f, layout
+
+
+def use_key(paths):
+    """Hand the key to T5Zone through the environment, so it is never on a command line, in a log or in the settings."""
+    key = read_key(paths['key'])
+    if not key: stop(f'{paths["key"]} does not hold a Black Ops zone key')
+    os.environ['T5_ZONE_KEY'] = key
+
+
+def setup(args):
+    paths = dict(pc=args.pc.resolve(), xbox=args.xbox.resolve(), key=args.key.resolve())
+    missing = [f'{name}: {detail}' for name, state, detail in prerequisites(paths) if state == 'MISSING' and name != 'Setup']
+    if missing: stop('missing:\n  ' + '\n  '.join(missing))
+    use_key(paths)
+    for project in unbuilt(): print('building', project.name, flush=True); run('dotnet', 'build', '-c', 'Release', project, quiet=True)
+    print('reading the stock game files', flush=True)
+    files = [paths['xbox']/(n + '.ff') for n in BASE + STOCK]
+    with ThreadPoolExecutor(3) as pool:
+        for f, _ in zip(files, pool.map(read_stock, files)): print('  ' + f.stem, flush=True)
+    CONFIG.write_text(json.dumps({k: str(v) for k, v in paths.items()}, indent=1) + '\n', 'utf8')
+    print('ready')
+
+
+def check(_):
+    missing = 0
+    for name, state, detail in prerequisites(settings() if CONFIG.exists() else {}):
+        print(f'{name}: {state}' + (f' ({detail})' if detail else '')); missing += state == 'MISSING'
+    if missing: stop('not ready')
+    print('PC2XB3', pc2xb3.VERSION, 'is ready for Black Ops')
+
+
+def map_type(_): return 'Normal'
+
+
+def sources(f):
+    """The PC fast files of a map in the order the game lets them win."""
+    return [p for p in (f.with_name(f.stem + '_patch.ff'), f, f.with_name('mod.ff')) if p.is_file()]
+
+
+def size_rating(f):
+    """('OK', 'WARNING' or 'TOO LARGE', reason, short text), from the unpacked size of the map's fast files."""
+    try: size = sum(map(unpacked, sources(f)))
+    except (OSError, struct.error, ValueError): size = 0
+    if not size: return 'WARNING', 'The size of this map could not be read, so it may be too large for the console.', 'This map may be compatible.'
+    says = f'Its fast files unpack to {size:.0f} MB'
+    if size <= PROVEN + 10: return 'OK', f'This map should fit on the console. {says}.', 'This map is compatible.'
+    if size < TOO_LARGE - 20: return 'WARNING', f'This map may be too large for the console. {says}: {PROVEN} MB has run and {TOO_LARGE} MB has not.', f'This map may be compatible. Size: {size:.0f} MB'
+    return 'TOO LARGE', f'This map is too large for the console. {says}, and a map of {TOO_LARGE} MB did not load.', f'This map is likely to not work. Size: {size:.0f} MB'
+
+
+def list_maps(args):
+    for f in maps_in(args.folder): print(f'{size_rating(f)[0]}\t{arena_title(f.parent, f.stem)}\t{f}')
+
+
+def convert(args):
+    pc2xb3.convert_all(args, maps_in, convert_one)
+
+
+def arena(name, fields):
+    """map.arena, which CoD Xe's Custom Maps list reads. Values are one line without quotes."""
+    clean = lambda v: re.sub(r'[\s"]+', ' ', v).strip()
+    lines = [f'\t{k}\t\t"{clean(v)}"' for k, v in dict(map=name, **fields).items() if clean(v)]
+    return '{\n' + '\n'.join(lines) + '\n}\n'
+
+
+def convert_one(args, source):
+    paths = settings(); source = source.resolve(); name = source.stem
+    if not source.is_file() or source.suffix.lower() != '.ff': stop(f'{source} is not a fast file')
+    if name.lower().endswith(('_load', '_patch')) or name.lower() == 'mod': stop('pass the main map fast file')
+    if len(name) > 31 or not re.fullmatch(r'\w+', name): stop(f'the game cannot start a map called {name}')
+    rating, why, _ = size_rating(source)
+    if rating == 'TOO LARGE' and not args.allow_too_large: stop(f'{name} was skipped. {why} Use --allow-too-large to convert it anyway')
+    if rating != 'OK': print('  size warning: ' + why, flush=True)
+    use_key(paths); folder = source.parent; title = args.title or arena_title(folder, name)
+    print(f'converting {title}', flush=True)
+    with ThreadPoolExecutor(3) as pool:
+        pc = pool.map(read_pc, sources(source)); zones = pool.map(read_stock, [paths['xbox']/(n + '.ff') for n in BASE + STOCK])
+        pc, zones = list(pc), list(zones)
+    work = CACHE/'maps'/name; work.mkdir(parents=True, exist_ok=True); zone = work/(name + '.zone')
+    options = [x for pair in pc for x in ('--pc', *pair)]
+    for i, pair in enumerate(zones): options += ['--base' if i < len(BASE) else '--stock', *pair]
+    # Like the game, a later archive's files win over an earlier one's.
+    for archive in sorted(folder.glob('*.iwd'), reverse=True): options += ['--iwd', archive]
+    script(T5/'convert_zone.py', zone, name, *options, '--images', folder, '--game', paths['pc']/'main', '--summary', work/'summary.txt', quiet=True)
+    for line in (work/'summary.txt').read_text('utf8').splitlines(): print('  ' + line, flush=True)
+    with zone.open('rb') as f: main = struct.unpack('>9I', f.read(36))[6] / 2**20
+    if main > MEMORY: print(f'  warning: the map needs {main:.0f} MB of main memory. Stock maps use up to {MEMORY} MB, so it may not load', flush=True)
+    out = args.out.resolve()/name; out.mkdir(parents=True, exist_ok=True); part = work/(name + '.ff')
+    run(zone_tool(), 'encode', zone, part, name, quiet=True); shutil.move(part, out/(name + '.ff')); zone.unlink()
+    shutil.copy2(paths['xbox']/LOADING, out/(name + '_load.bik'))
+    text = f'{args.description.strip()} {CREDIT}'.strip()
+    (out/'map.arena').write_text(arena(name, dict(longname=title, author=args.author, revision=args.map_version, description=text)), 'utf8')
+    print(f'Copy the folder {name} into the usermaps folder of CoD Xe\'s Black Ops folder')
+
+
+def add_commands(sub):
+    """The bo1 commands of the command line tool."""
+    import argparse
+    game = sub.add_parser('bo1', help='the same commands for Black Ops maps', description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = game.add_subparsers(required=True)
+    s = sub.add_parser('setup', help='build the helper and read the stock game files'); s.set_defaults(go=setup)
+    s.add_argument('--pc', type=Path, required=True, help='PC game folder with main/ and zone/')
+    s.add_argument('--xbox', type=Path, required=True, help='extracted Xbox 360 game folder with the .ff files')
+    s.add_argument('--key', type=Path, required=True, help='text file with the 64 character key of the Xbox 360 fast files')
+    sub.add_parser('check', help='check that everything is in place').set_defaults(go=check)
+    l = sub.add_parser('list', help='list the maps in a folder'); l.set_defaults(go=list_maps); l.add_argument('folder', type=Path)
+    c = sub.add_parser('convert', help='convert one or more maps'); c.set_defaults(go=convert)
+    c.add_argument('map', type=Path, nargs='+', help="a mod folder, a folder of mod folders, or a map's main .ff")
+    c.add_argument('--title'); c.add_argument('--author', default=''); c.add_argument('--map-version', default=''); c.add_argument('--description', default='')
+    c.add_argument('--allow-too-large', action='store_true', help='also convert maps that are too large for a real console')
+    c.add_argument('--out', type=Path, default=OUTPUT)

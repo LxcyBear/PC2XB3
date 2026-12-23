@@ -5,6 +5,7 @@ game's. PC2XB3's Xenos encoder (tools/source-driven/TextureEncode) tiles the lev
 header; on the stock common_zombie images both match the console's own, apart from zero padding the console omits.
 """
 import struct
+import os
 import subprocess
 import zipfile
 from dataclasses import replace
@@ -41,7 +42,10 @@ def shrink(w, h, fmt, levels, cube, linear, max_size):
     return w, h, fmt, levels, cube, linear
 
 ROOT = Path(__file__).resolve().parents[2]
-ENCODER = ROOT / 'tools/source-driven/TextureEncode/bin/Release/net8.0/TextureEncode.exe'
+EXE = 'TextureEncode' + ('.exe' if os.name == 'nt' else '')
+# Ready made in a release, built by setup in a copy that runs from source.
+ENCODER = next((p for p in (ROOT / 'bin' / EXE,) if p.is_file()),
+               ROOT / 'tools/source-driven/TextureEncode/bin/Release/net8.0' / EXE)
 PIXEL_BLOCK, PIXEL_ALIGN = 2, 4096     # XFILE_BLOCK_DELAY (read after the zone's other data), page aligned, as stock
 
 

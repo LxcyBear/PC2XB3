@@ -1,16 +1,19 @@
 #!/usr/bin/env python3
-"""PC2XB3: convert PC World at War custom zombie maps to Xbox 360 user maps for CodXe.
+"""PC2XB3: convert PC World at War and Black Ops custom zombie maps to Xbox 360 user maps for CodXe.
 
   setup --pc PC_GAME --xbox XBOX_GAME [--codxe-patch PATCH.FF] [--sdk XBOX_360_SDK]     once
   check                                                                              is everything in place?
   list FOLDER                                                                        maps found in a folder
   convert MAP [MAP ...] [--title T --author A --preview IMAGE --out DIR]             a mod folder or its map .ff
   update [--check]                                                                   install the newest release
+  bo1 setup|check|list|convert                                                       the same for Black Ops: see bo1 --help
 
 You supply your own copy of both games. Originals are only read, never changed.
 """
 import argparse, hashlib, importlib.util, json, os, runpy, shutil, struct, subprocess, sys, zipfile, zlib
 from pathlib import Path
+
+if __name__ == '__main__': sys.modules['pc2xb3'] = sys.modules['__main__']      # blackops and updater import this file by name
 
 VERSION = '0.1.0-beta.5'
 FROZEN = getattr(sys, 'frozen', False)      # the packaged release
@@ -359,13 +362,18 @@ def list_maps(args):
 
 
 def convert(args):
+    convert_all(args, maps_in, convert_one)
+
+
+def convert_all(args, maps_in, convert_one):
+    """Convert every map given, going on after one fails."""
     maps = []
     for m in args.map:
         if not m.exists(): stop(f'{m} does not exist')
         found = maps_in(m)
         if not found: stop(f'no map found in {m}')
         maps += found
-    if len(maps) > 1 and (args.title or args.preview or args.crop): stop('--title, --preview and --crop are for one map at a time')
+    if len(maps) > 1 and any(getattr(args, k, None) for k in ('title', 'preview', 'crop')): stop('--title, --preview and --crop are for one map at a time')
     failed = []
     for n, m in enumerate(maps, 1):
         if len(maps) > 1: print(f'[{n}/{len(maps)}] {m.stem}', flush=True)
@@ -445,6 +453,8 @@ def main(argv=None):
     if FROZEN and argv[:1] == ['--script']:      # the packaged program is also the Python that runs the tools
         sys.path[:0] = [str(Path(argv[1]).parent), *os.environ['PYTHONPATH'].split(os.pathsep)]
         sys.argv = argv[1:]; runpy.run_path(argv[1], run_name='__main__'); return
+    import blackops      # imports this module too
+    blackops.add_commands(sub)
     args = p.parse_args(argv); args.go(args)
 
 

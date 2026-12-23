@@ -1,10 +1,12 @@
-# PC2XB3: World at War PC to Xbox 360 map converter
+# PC2XB3: World at War and Black Ops PC to Xbox 360 map converter
 
-Converts PC custom zombie maps for **Call of Duty: World at War** into Xbox 360 user maps that load through [CodXe](https://github.com/michaeloliverx/codxe).
+Converts PC custom zombie maps for **Call of Duty: World at War** and **Call of Duty: Black Ops** into Xbox 360 user maps that load through [CodXe](https://github.com/michaeloliverx/codxe).
 
 **This is a beta.** More than a dozen converted maps have been run on a real Xbox 360, and maps also run in Xenia, but expect bugs. See [Known limits](#known-limits).
 
 PC2XB3 rebuilds each map for the console. It does not patch an existing Xbox file. World geometry, models, animations, textures, sounds, effects, weapons and scripts are read from the PC map and written in the Xbox 360 format. Stock assets come from your own copy of the Xbox 360 game.
+
+PC2XB3 asks which game your maps are from when it starts. Everything below is about World at War. For the other game, see [Black Ops](#black-ops).
 
 ## What you need
 
@@ -19,7 +21,7 @@ PC2XB3 rebuilds each map for the console. It does not patch an existing Xbox fil
 ## Convert a map
 
 1. Download `PC2XB3-<version>-windows.zip` (or `-linux.tar.gz`) from [Releases](https://github.com/LxcyBear/PC2XB3/releases) and unpack it. Nothing needs to be installed.
-2. Open `PC2XB3.exe` (`PC2XB3` on Linux), choose your two game folders and press **Configure Tool**. This is needed once and takes a few minutes. Your game files are only read.
+2. Open `PC2XB3.exe` (`PC2XB3` on Linux), pick **World at War**, choose your two game folders and press **Configure Tool**. This is needed once and takes a few minutes. Your game files are only read.
 3. Press **Add maps** and choose the PC map's mod folder, or a folder with several. Keep the mod folder complete. An icon shows whether each map fits on a real console. Point at it for the reason:
    - ✔ green: should fit
    - ⚠ yellow: may be too large. It is converted, but may run out of memory on a console
@@ -38,6 +40,19 @@ PC2XB3 updates itself. When a new version is released, it is downloaded and inst
 
 Press **Configure Tool** again after you update CodXe, and convert your maps again if their preview pictures are missing. CodXe changed the size of these pictures, and the converter follows the version you have.
 
+## Black Ops
+
+**This is new and early.** Two maps have been converted and played in Xenia so far.
+
+You need your own PC copy, your own Xbox 360 copy extracted to a folder, CoD Xe with its Black Ops module and title update 11, and a **zone key file**: a text file with the 64 character key that the Xbox 360 game's fast files are locked with. PC2XB3 can't include that key.
+
+Pick **Black Ops** when PC2XB3 starts, choose the two folders and the key file, and press **Configure Tool**. Then add and convert maps as for World at War. Finished maps are in `output/Black Ops`. Copy a map's folder into the `usermaps` folder of CoD Xe's Black Ops folder (`_codxe/games/t5/usermaps/` on the Xbox 360, `plugins/41560855/_codxe/usermaps/` in Xenia). The map appears under **Custom Maps** in the zombies map list.
+
+- A map's own sounds are not converted yet. Stock zombie sounds play instead
+- Every map has Kino der Toten's loading screen
+- Pictures from the downloadable maps, such as those of PhD Flopper, Stamin-Up and Deadshot, are left plain
+- Large maps don't load yet. They get a red X
+
 ## Command line
 
 `pc2xb3-cli.exe` (`pc2xb3-cli` on Linux) in the same folder does the same:
@@ -49,6 +64,8 @@ pc2xb3-cli convert "D:\mods"
 ```
 
 The last line converts every map in the folder. `check` tells you if anything is missing, `list FOLDER` shows the maps it finds and whether they fit on a console, and `update` installs the newest version.
+
+For Black Ops, put `bo1` before the command: `pc2xb3-cli bo1 setup --pc ... --xbox ... --key ...`, then `pc2xb3-cli bo1 convert ...`. See `pc2xb3-cli bo1 convert --help` for its options.
 
 | Option | Use |
 | --- | --- |

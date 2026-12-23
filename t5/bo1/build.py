@@ -317,6 +317,7 @@ def main(argv):
     p.add_argument('--iwd', action='append', default=[])
     p.add_argument('--images', action='append', default=[])
     p.add_argument('--game')
+    p.add_argument('--summary', help='file for a few lines about what could not be converted')
     p.add_argument('--max-image', type=int, help='largest image side kept (mip levels dropped above it)')
     a = p.parse_args(argv)
     pcs = [Zone(ff, js) for ff, js in a.pc]
@@ -340,6 +341,14 @@ def main(argv):
         with open(os.environ['IMAGE_REPORT'], 'w') as f:
             for r in sorted(tex.sizes, reverse=True): f.write('%d\t%s\t%dx%d\t%08x\t%d\n' % r)
     if tex.shrunk: print(f'  images reduced to {a.max_image} by dropping mip levels: {tex.shrunk}')
+    if a.summary:
+        lines = []
+        if any(k.startswith('SOUND BANK') for k in b.log):
+            lines.append("the map's own sounds are not converted yet, so it plays with the stock zombie sounds")
+        if tex.missing:
+            lines.append(f'{len(tex.missing)} pictures were not found and are left plain: '
+                         + ', '.join(n for n, _ in tex.missing[:4]) + (' and more' if len(tex.missing) > 4 else ''))
+        with open(a.summary, 'w', encoding='utf8') as f: f.write('\n'.join(lines))
     if tex.missing:
         print(f'  placeholder images: {len(tex.missing)}')
         for n, why in tex.missing: print(f'    {n} ({why})')

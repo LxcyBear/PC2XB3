@@ -21,6 +21,7 @@ jobs:
       - run: python -m unittest discover tests
       - run: dotnet build -c Release tools/source-driven/TextureEncode
       - run: dotnet build -c Release tools/source-driven/AnimEncode
+      - run: dotnet build -c Release t5/T5Zone
   package:
     strategy:
       fail-fast: false
@@ -48,6 +49,8 @@ jobs:
           ./pc2xb3-cli update --check
           ./pc2xb3-cli check || true
           ./pc2xb3-cli list . && echo listed
+          ./pc2xb3-cli bo1 check || true
+          ./pc2xb3-cli bo1 list . && echo listed
       - name: Open the window
         if: runner.os == 'Linux'
         run: |

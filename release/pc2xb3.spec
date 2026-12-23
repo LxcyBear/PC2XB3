@@ -3,9 +3,10 @@ import ast
 from pathlib import Path
 from PyInstaller.utils.hooks import collect_submodules
 ROOT = Path(SPECPATH).parent
-used = set()      # the scripts in tools/ are run from disk, so PyInstaller can't see what they import
-own = {p.stem for p in (ROOT/'tools').rglob('*.py')} | {'t4'}
-for p in (ROOT/'tools').rglob('*.py'):
+used = set()      # the scripts in tools/ and t5/ are run from disk, so PyInstaller can't see what they import
+scripts = [p for d in ('tools', 't5') for p in (ROOT/d).rglob('*.py')]
+own = {p.stem for p in scripts} | {'t4', 'bo1'}
+for p in scripts:
     for node in ast.walk(ast.parse(p.read_text('utf8'))):
         if isinstance(node, ast.Import): used |= {n.name for n in node.names}
         elif isinstance(node, ast.ImportFrom) and not node.level: used.add(node.module)

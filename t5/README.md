@@ -1,17 +1,12 @@
 # Black Ops (T5) support: work in progress
 
-This branch adds conversion of PC **Call of Duty: Black Ops** custom zombie maps to the Xbox 360, played with Wonderland. When it works it will join the World at War converter in one program.
+Conversion of PC **Call of Duty: Black Ops** custom zombie maps to the Xbox 360, played with CoD Xe. `blackops.py` in the main folder runs these tools.
 
-## Status
+- `T5Zone` reads and writes Xbox 360 zones
+- `schema` has the layout observers for PC (`T5`) and Xbox 360 (`T5Xenon`) zones. `schema/prebuilt` has them compiled
+- `bo1` converts the assets and writes the zone. `convert_zone.py` runs it
 
-- [x] Read and write Black Ops Xbox 360 zones (`T5Zone`). Tested on a real console: a Wonderland map re-encoded with `T5Zone` loads and plays
-- [x] Layout observers for Black Ops PC (`T5`) and Xbox 360 (`T5Xenon`) zones, built from OpenAssetTools' generated loaders (`t5/schema`). They walk Perk Hall's PC zones, stock Xbox zones and a Wonderland map completely
-- [ ] Asset conversion, PC to Xbox 360
-- [ ] Textures and sounds (`<map>.pak`, `<map>_snd.all.pak`)
-- [ ] Merge the PC `mod.ff` into the map zone, as Wonderland has no mod zone
-- [ ] Converter and window integration
-
-Converted maps go in `Wonderland\BO1\Customs\<map>` on the console, with a `map.json`.
+Not done yet: the map's own sounds, streamed images for large maps, loading screens and preview pictures.
 
 ## T5Zone
 
@@ -37,9 +32,9 @@ The game's 32-byte Salsa20 key is not in this repository. `T5Zone` reads it, as 
 Like the World at War ones in `tools/oat-xenon/schema`, compiled to WebAssembly with clang and run with Node:
 
 ```
-python t5/schema/build.py --oat <OpenAssetTools-xenon> --out .cache/schema-t5
-node t5/schema/observe.mjs T5 <pc map.ff> <out.jsonl> .cache/schema-t5
-node t5/schema/observe.mjs T5Xenon <decoded.zone> <out.jsonl> .cache/schema-t5
+python t5/schema/build.py --oat <OpenAssetTools-xenon> --out t5/schema/prebuilt
+node t5/schema/observe.mjs T5 <pc map.ff> <out.jsonl> t5/schema/prebuilt
+node t5/schema/observe.mjs T5Xenon <decoded.zone> <out.jsonl> t5/schema/prebuilt
 ```
 
 Xbox 360 zones are decoded with `T5Zone decode` first.

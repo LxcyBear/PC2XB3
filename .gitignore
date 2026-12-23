@@ -3,6 +3,7 @@
 .deps/
 output/
 pc2xb3.json
+pc2xb3-bo1.json
 bin/
 obj/
 __pycache__/

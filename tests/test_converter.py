@@ -9,7 +9,7 @@ from map_listing import CREDIT, listing
 from t4.graph import Ref, Span
 from t4.textures import DXT1, DXT5, halve
 from t4.writer import Writer
-import pc2xb3
+import blackops, pc2xb3
 
 
 class Textures(unittest.TestCase):
@@ -143,6 +143,53 @@ class LoadingVideo(unittest.TestCase):
         with av.open(io.BytesIO(still(picture))) as video: frames = [f.to_image() for f in video.decode(video=0)]
         self.assertEqual([f.size for f in frames], [(1280, 720)]*2)
         for f in frames: self.assertLess(max(ImageStat.Stat(ImageChops.difference(f, picture)).mean), 4)
+
+
+class BlackOps(unittest.TestCase):
+    def test_key_is_only_taken_whole(self):
+        with tempfile.TemporaryDirectory() as d:
+            f = Path(d)/'key.txt'
+            for text, good in (('ab'*32 + '\n', True), ('ab'*31, False), ('key: ' + 'ab'*32, False)):
+                f.write_text(text); self.assertEqual(blackops.read_key(f), 'ab'*32 if good else None)
+            self.assertIsNone(blackops.read_key(Path(d)/'none.txt'))
+
+    def test_missing_files_are_named(self):
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d); (d/'main').mkdir(); (d/'main/iw_00.iwd').touch(); (d/'BlackOps.exe').touch()
+            state = {n: (s, t) for n, s, t in blackops.prerequisites({'pc': d, 'xbox': d})}
+            self.assertEqual(state['PC Black Ops'][0], 'OK')
+            self.assertEqual(state['Xbox 360 Black Ops'][0], 'MISSING'); self.assertIn('common_zombie.ff', state['Xbox 360 Black Ops'][1])
+            self.assertEqual(state['Zone key'], ('MISSING', 'file not chosen'))
+
+    def test_the_patch_wins_over_the_map_and_the_map_over_the_mod(self):
+        with tempfile.TemporaryDirectory() as d:
+            for n in ('mod', 'zombie_x', 'zombie_x_patch', 'other'): (Path(d)/(n + '.ff')).touch()
+            self.assertEqual([f.stem for f in blackops.sources(Path(d)/'zombie_x.ff')], ['zombie_x_patch', 'zombie_x', 'mod'])
+
+    def test_arena_values_stay_on_one_line(self):
+        text = blackops.arena('zombie_x', dict(longname='The "Best"\nMap', author=''))
+        self.assertIn('longname\t\t"The Best Map"', text); self.assertNotIn('author', text)
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d)/'map.arena').write_text(text); self.assertEqual(pc2xb3.arena_title(Path(d), 'zombie_x'), 'The Best Map')
+
+
+class Window(unittest.TestCase):
+    def test_each_game_opens_its_own_menu(self):
+        import tkinter, gui
+        look, gui.App.look_for_update = gui.App.look_for_update, lambda self: None
+        try: app = gui.App()
+        except tkinter.TclError as e: self.skipTest(f'no display: {e}')
+        finally: gui.App.look_for_update = look
+        try:
+            app.withdraw(); self.assertIsNone(app.menu); menus = []
+            for game, folders in zip(gui.GAMES, ({'pc', 'xbox', 'codxe_patch', 'sdk'}, {'pc', 'xbox', 'key'})):
+                app.open(game); app.update_idletasks(); menus.append(app.menu)
+                self.assertEqual((app.menu.game, set(app.menu.paths)), (game, folders))
+                self.assertLessEqual(app.menu.go.winfo_rooty() + app.menu.go.winfo_reqheight(), app.winfo_rooty() + app.winfo_height())
+                app.choose(); self.assertIsNone(app.menu)
+            app.open(gui.GAMES[0]); self.assertIs(app.menu, menus[0])
+            menus[0].process = object(); menus[0].refresh(); self.assertEqual(str(menus[0].switch.cget('state')), 'disabled'); menus[0].process = None
+        finally: app.destroy()
 
 
 if __name__ == '__main__':
