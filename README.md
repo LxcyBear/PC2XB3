@@ -42,7 +42,7 @@ Press **Configure Tool** again after you update CodXe, and convert your maps aga
 
 ## Black Ops
 
-**This is new and early.** Two maps have been converted and played in Xenia so far.
+**This is new and early.** Three maps have been converted and played in Xenia so far, the largest being Derberg. None has been tested on a real console yet.
 
 You need your own PC copy, your own Xbox 360 copy extracted to a folder, CoD Xe with its Black Ops module and title update 11, and a **zone key file**: a text file with the 64 character key that the Xbox 360 game's fast files are locked with. PC2XB3 can't include that key.
 
@@ -51,7 +51,7 @@ Pick **Black Ops** when PC2XB3 starts, choose the two folders and the key file, 
 - A map's own sounds need the Xbox 360 SDK's encoder, as for World at War. Without it they are silent, and stock sounds still play
 - Every map has Kino der Toten's loading screen
 - Pictures from the downloadable maps, such as those of PhD Flopper, Stamin-Up and Deadshot, are left plain
-- Large maps don't load yet. They get a red X
+- Large maps keep their pictures and long sounds in `.pak` files next to the map and stream them, so copy the whole folder. Maps larger than any tested so far get a yellow warning
 
 ## Command line
 

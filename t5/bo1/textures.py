@@ -1,13 +1,16 @@
-"""Black Ops PC images to Xbox 360 GfxImage records with their pixels in the zone.
+"""Black Ops PC images to Xbox 360 GfxImage records, with their pixels in the zone or in the map's own image pack.
 
 Pixels come from the IWI files the PC game streams: the map's own archives and loose images first, then the
 game's. PC2XB3's Xenos encoder (tools/source-driven/TextureEncode) tiles the levels and writes the 52-byte texture
-header; on the stock common_zombie images both match the console's own, apart from zero padding the console omits.
+header. On the stock common_zombie images both match the console's own.
 """
+import hashlib
 import struct
 import os
+import shutil
 import subprocess
 import zipfile
+import zlib
 from dataclasses import replace
 from pathlib import Path
 from .graph import Ref, Span, require
@@ -41,12 +44,86 @@ def shrink(w, h, fmt, levels, cube, linear, max_size):
             linear, w, h = bytes(out), w // 2, h // 2
     return w, h, fmt, levels, cube, linear
 
+def add_levels(w, h, fmt, linear):
+    """Mip levels for an uncompressed image that has only one, so that it can be streamed."""
+    from PIL import Image
+    # Each byte is averaged by itself, so the order of the channels does not matter.
+    im, out, levels = Image.frombytes('RGBA', (w, h), linear), [linear], 1
+    while max(w, h) > 1:
+        w, h = max(1, w >> 1), max(1, h >> 1)
+        im = im.resize((w, h), Image.Resampling.BOX); out.append(im.tobytes()); levels += 1
+    return levels, b''.join(out)
+
+
 ROOT = Path(__file__).resolve().parents[2]
 EXE = 'TextureEncode' + ('.exe' if os.name == 'nt' else '')
 # Ready made in a release, built by setup in a copy that runs from source.
 ENCODER = next((p for p in (ROOT / 'bin' / EXE,) if p.is_file()),
                ROOT / 'tools/source-driven/TextureEncode/bin/Release/net8.0' / EXE)
 PIXEL_BLOCK, PIXEL_ALIGN = 2, 4096     # XFILE_BLOCK_DELAY (read after the zone's other data), page aligned, as stock
+
+
+PAGE, SECTOR = 4096, 2048
+MAP_PACK = 3                           # the number of a pack that a zone brings
+MAX_PARTS, MAX_STREAMED = 5, 1024      # sizes a streamed image can have, and the largest side any stock image with mips has
+
+
+def level_pages(w, h, fmt):
+    """Pages of one tiled mip level."""
+    side, size = BLOCKS[fmt]
+    x, y = ((-(-n // side) + 31) & ~31 for n in (w, h))
+    return -(-x * y * size // PAGE)
+
+
+def split(w, h, levels, fmt):
+    """Pages of each mip level that is a streamed part of its own, largest first. The rest is one more part.
+    Gives the parts of all 1914 streamed images of zombie_theater and zombie_moon. Empty: not worth streaming."""
+    out = []
+    while len(out) < min(levels, MAX_PARTS) - 1:
+        n = len(out); w2, h2 = max(1, w >> n+1), max(1, h >> n+1); p = level_pages(max(1, w >> n), max(1, h >> n), fmt)
+        if min(w2, h2) < 32 or p < 4 or level_pages(w2, h2, fmt) < 2: break
+        out.append(p)
+    return out
+
+
+class ImagePack:
+    """The pack a map's streamed images are read from: a header, the sector each entry starts at, the sectors each
+    has (the top bit would mean compressed), then the entries. The smallest sizes come first, as in the stock packs."""
+    def __init__(self, path):
+        self.path = Path(path); self.temp = self.path.with_name(self.path.name + '.part'); self.file = None
+        self.entries, self.first, self.known = [], [], {}       # (in first, offset, size)
+        self.at = 0
+
+    def add(self, pixels, parts):
+        """Store an image, given largest part first. Returns the entry number of its largest part."""
+        name = hashlib.sha256(pixels).digest()
+        if name in self.known: return self.known[name]
+        if self.file is None: self.file = self.temp.open('wb')
+        number = self.known[name] = len(self.entries); at = 0
+        for n in parts:
+            self.file.write(pixels[at:at+n*PAGE]); self.entries.append((False, self.at, n*PAGE)); self.at += n*PAGE; at += n*PAGE
+        self.first.append(pixels[at:]); self.entries.append((True, len(self.first) - 1, len(pixels) - at))
+        return number
+
+    def close(self, keep=True):
+        """Write the pack, if there is anything in it."""
+        self.path.unlink(missing_ok=True)
+        if self.file is None: return
+        self.file.close()
+        if keep:
+            start = (28 + 6 * len(self.entries) + SECTOR - 1) // SECTOR
+            small, at = [], start
+            for b in self.first: small.append(at); at += len(b) // SECTOR
+            sectors = [small[o] if first else at + o // SECTOR for first, o, n in self.entries]
+            counts = [n // SECTOR for first, o, n in self.entries]
+            stamp = zlib.crc32(b''.join(self.known))
+            # The third word is 2 to 41 in the stock image packs, and nothing is known to read it.
+            head = struct.pack(f'>7I{len(sectors)}I{len(counts)}H', 0x70616b32, stamp, 2, len(sectors), SECTOR, start*SECTOR, 1, *sectors, *counts)
+            with self.path.open('wb') as f, self.temp.open('rb') as big:
+                f.write(head.ljust(start*SECTOR, b'\0'))
+                for b in self.first: f.write(b)
+                shutil.copyfileobj(big, f, 1 << 22)
+        self.temp.unlink()
 
 
 class TextureSource:
@@ -68,6 +145,10 @@ class TextureSource:
                         self.index.setdefault(Path(n).stem.lower(), (Path(a), n))
         self.proc = None
         self.missing = []
+        self.pack = None             # an ImagePack for images that are streamed
+        self.streamed = set()        # names of the images that may be
+        self.resident = {}           # record of an image kept in memory -> (its pixel bytes, largest side, levels)
+        self.used = {}               # (w, h, format, levels, cube) -> bytes the console needs of such an image
 
     def read(self, name):
         src = self.index.get(name.lower())
@@ -85,6 +166,21 @@ class TextureSource:
         body = self.proc.stdout.read(nt + np_)
         require(nt == 52 and len(body) == nt + np_, 'texture encoder')
         return base, body[:nt], body[nt:]
+
+    def trim(self, pixels, w, h, fmt, levels, cube):
+        """The pixels without the unused end of the area that holds the smallest mip levels, as in the stock files."""
+        key = w, h, fmt, levels, cube
+        n = self.used.get(key)
+        if n is None:
+            n = len(pixels)
+            if levels > 1:
+                side, size = BLOCKS[fmt]
+                size *= sum(max(1, (w >> i) // side) * max(1, (h >> i) // side) for i in range(levels)) * (6 if cube else 1)
+                full = self.encode_levels(b'\xff' * size, w, h, fmt, levels, cube)[2]
+                n = -(-len(full.rstrip(b'\0')) // PAGE) * PAGE
+            self.used[key] = n
+        require(not any(pixels[n:]), ('pixels past the end', key))
+        return pixels[:n]
 
     def close(self):
         if self.proc:
@@ -110,10 +206,16 @@ class TextureSource:
             except (LookupError, ValueError, AssertionError) as e:
                 self.missing.append((name, str(e)))
                 w, h, fmt, levels, cube, linear = placeholder(name)
-        if self.max_size and max(w, h) > self.max_size:
-            w, h, fmt, levels, cube, linear = shrink(w, h, fmt, levels, cube, linear, self.max_size)
+        stream = self.pack is not None and name.lower() in self.streamed and not cube
+        if stream and levels == 1 and fmt in (ARGB, XRGB) and min(w, h) >= 64:
+            levels, linear = add_levels(w, h, fmt, linear)
+        limit = min(self.max_size or MAX_STREAMED, MAX_STREAMED) if levels > 1 else self.max_size
+        if limit and max(w, h) > limit:
+            w, h, fmt, levels, cube, linear = shrink(w, h, fmt, levels, cube, linear, limit)
             self.shrunk += 1
         base, texture, pixels = self.encode_levels(linear, w, h, fmt, levels, cube)
+        pixels = self.trim(pixels, w, h, fmt, levels, cube)
+        parts = split(w, h, levels, fmt) if stream else []
         self.sizes.append((len(pixels), name, w, h, fmt, levels))
         x = bytearray(156)
         x[0:52] = texture
@@ -124,6 +226,21 @@ class TextureSource:
         struct.pack_into('>I', x, 76, fmt)
         x[148:152] = b[44:48][::-1]
         x[152:156] = b[48:52][::-1]                         # hash
+        names = [replace(r, at=148) for r in s.refs if r.at == 44]
+        if parts:
+            # The record has no size or pixels of its own, but up to five sizes in a pack, smallest first. Each
+            # tells the pages up to and with it, its mip levels, width, height and pack entry.
+            struct.pack_into('>I3HBB', x, 56, 0, 1, 1, 1, 1, 1)
+            struct.pack_into('<I', x, 80, len(pixels))
+            first, pages = self.pack.add(pixels, parts), len(pixels) // PAGE
+            rows = []
+            for i in range(len(parts) + 1):
+                rows.append((pages, levels - i, max(1, w >> i), max(1, h >> i), MAP_PACK << 24 | first + i))
+                pages -= parts[i] if i < len(parts) else 0
+            for i, row in enumerate(reversed(rows)): struct.pack_into('>4HI', x, 84 + 12*i, *row)
+            x[144] = len(rows); x[145] = b[11] & 63         # track: only groups images
+            return replace(s, data=bytes(x), size=156, width=156, refs=names)
+        self.resident[s] = len(pixels), max(w, h), levels
         px = Span('unsigned char', PIXEL_BLOCK, PIXEL_ALIGN, len(pixels), 1, len(pixels), pixels)
-        refs = [*[replace(r, at=148) for r in s.refs if r.at == 44], Ref(72, px)]     # loader order: name, then pixels
+        refs = [*names, Ref(72, px)]     # loader order: name, then pixels
         return replace(s, data=bytes(x), size=156, width=156, refs=refs)

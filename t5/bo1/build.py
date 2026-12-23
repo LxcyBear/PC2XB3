@@ -19,11 +19,11 @@ from pathlib import Path
 from dataclasses import replace
 import sys
 from collections import Counter
-from .graph import Zone, Asset, KINDS, require, key
+from .graph import Zone, Asset, KINDS, Ref, Span, require, key
 from .convert import Encoder
 from .writer import Writer
 from .fields import flat
-from .textures import TextureSource
+from .textures import ImagePack, TextureSource
 from .sounds import SoundSource, pack_file
 from .iwi import decode
 
@@ -69,8 +69,22 @@ def asset_refs(a):
     return out
 
 
+RESIDENT_IMAGES = 24 << 20                       # bytes. Stock zombie maps have 13 to 27 MB
+IMAGE_PACK, SOUND_PACK, MAP_PACK = 0, 3, 3       # kinds of pack, and the number of one that a zone brings
+
+
+def pack_index(zone, name, kind):
+    """The asset that makes the game open a pack when it loads the zone: <name>.pak for images, <name>.all.pak and
+    <name>.<language>.pak for sounds."""
+    text = name.encode() + b'\0'
+    head = Span('PackIndex', 0, 4, 1, 12, 12, struct.pack('>3I', 0xffffffff, kind, MAP_PACK),
+                refs=[Ref(0, Span('XString', 4, 1, len(text), 1, len(text), text))])
+    return Asset(zone, KINDS.index('packindex'), name, [head])
+
+
 class Build:
-    def __init__(self, pcs, stock, textures, base=(), from_stock=(), complete_from=None, loose_scripts=(), sounds=None, name='map'):
+    def __init__(self, pcs, stock, textures, base=(), from_stock=(), complete_from=None, loose_scripts=(), sounds=None, name='map', shaders=()):
+        self.shaders = list(shaders)      # (zone, layout) of more stock zones, opened only for technique sets
         self.pcs, self.stock, self.name = pcs, stock, name
         self.loose_scripts = loose_scripts
         self.complete_from = complete_from
@@ -145,7 +159,12 @@ class Build:
                 pre = ['mc_', 'wc_'] if name in self.model_techsets() else ['wc_', 'mc_']
                 want += [p + name for p in pre] + [',' + p + name for p in pre]
             want = sorted(want, key=lambda n: not (n.startswith(',') and self.in_base(TECHSET, n)))
-            out = next((s for n in want if (s := self.stock_asset(TECHSET, n))), None)
+            find = lambda: next((s for n in want if (s := self.stock_asset(TECHSET, n))), None)
+            out = find()
+            while out is None and self.shaders:
+                for s in Zone(*self.shaders.pop(0)).assets:
+                    if s.kind == TECHSET: self.stock_by_name.setdefault((TECHSET, s.name.lower()), s)
+                out = find()
             require(out is not None, ('no stock technique set', a.name))
             self.log['techset from stock' if out.name.lstrip(',') == name else 'techset stand-in'] += 1
         elif a.kind in self.from_stock and (s := self.stock_asset(a.kind, a.name)):
@@ -291,11 +310,44 @@ class Build:
                 e = enc.encode(s)
                 todo.extend(r.target for r in e.refs if not isinstance(r.target, Asset))
 
+    def streamable(self, roots):
+        """Names of the images that only the world and models show. The game picks a streamed image's size by how near
+        those are, so images of effects, menus and overlays stay in memory."""
+        resolve = lambda a: self.alias.get(a, a)
+        near, other = set(), set()
+        for a in roots:
+            kind = KINDS[a.kind]
+            if kind == 'material': continue
+            for m in map(resolve, asset_refs(a)):
+                if KINDS[m.kind] == 'material': (near if kind in ('xmodel', 'gfxworld') else other).add(m.identity)
+                elif m.kind == IMAGE: other.add(m.identity)
+        shown, kept = set(), {name for kind, name in other}
+        for a in roots:
+            if KINDS[a.kind] == 'material':
+                (shown if a.identity in near and a.identity not in other else kept).update(resolve(i).identity[1] for i in asset_refs(a) if i.kind == IMAGE)
+        return shown - kept
+
+    def fit(self, roots):
+        """Halve the largest images that stay in memory while they take more than stock maps' do."""
+        tex = self.textures
+        for limit in (512, 256):
+            if sum(n for n, side, levels in tex.resident.values()) <= RESIDENT_IMAGES: return
+            before, tex.max_size = tex.max_size, limit
+            for s, (n, side, levels) in list(tex.resident.items()):
+                if side > limit and levels > 1:
+                    self.enc.memo[s] = tex.image(s); self.log[f'images in memory reduced to {limit}'] += 1
+            tex.max_size = before
+
     def run(self):
         roots = self.order()
         if self.sounds: self.sounds.add_banks([a for a in roots if KINDS[a.kind] == 'sound' and not a.external and not a.zone.xenon])
-        if self.sounds and self.sounds.pack_data: roots.insert(0, self.sounds.pack_index(self.pcs[0], self.name + '_snd'))
+        self.textures.streamed = self.streamable(roots)
         self.prepare(roots)
+        self.fit(roots)
+        if self.sounds and self.sounds.pack_data: roots.insert(0, pack_index(self.pcs[0], self.name + '_snd', SOUND_PACK))
+        if self.textures.pack and self.textures.pack.entries:
+            roots.insert(0, pack_index(self.pcs[0], self.name, IMAGE_PACK))
+            self.log['streamed images'] = len(self.textures.pack.first)
         w = Writer(self.enc.encode, resolve=lambda a: self.alias.get(a, a))
         data = w.finish(roots, self.enc.scripts, total_size=True)   # stock sizes count the delay data too
         self.log.update(KINDS[a.kind] for a in roots)
@@ -307,6 +359,7 @@ def main(argv):
     p.add_argument('out'); p.add_argument('name')
     p.add_argument('--pc', nargs=2, action='append', required=True)
     p.add_argument('--stock', nargs=2, action='append', default=[])
+    p.add_argument('--shaders', nargs=2, action='append', default=[], help='a stock zone to open only for shaders the others lack')
     p.add_argument('--base', nargs=2, action='append', default=[])
     p.add_argument('--complete-from', type=int, metavar='N',
                    help='testing: add every asset of the Nth --stock zone that the build lacks')
@@ -329,11 +382,13 @@ def main(argv):
         with zipfile.ZipFile(path) as z:
             loose += [(n, z.read(n)) for n in z.namelist() if n.lower().endswith(('.gsc', '.csc'))]
     b = Build(pcs, stock, tex, base, a.from_stock, stock[a.complete_from] if a.complete_from is not None else None,
-              loose, SoundSource(a.encoder, a.audio_cache, a.iwd, a.game), a.name)
+              loose, SoundSource(a.encoder, a.audio_cache, a.iwd, a.game), a.name, a.shaders)
+    tex.pack = ImagePack(Path(a.out).with_name(a.name + '.pak'))
+    done = False
     try:
-        data = b.run()
+        data = b.run(); done = True
     finally:
-        tex.close()
+        tex.close(); tex.pack.close(done)
     with open(a.out, 'wb') as f: f.write(data)
     for kind, entries in (('all', b.sounds.pack_data), ('english', [])):
         pack = Path(a.out).with_name(f'{a.name}_snd.{kind}.pak')

@@ -19,16 +19,17 @@ from base64 import b85decode
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from pathlib import Path
-from .graph import Asset, KINDS, Ref, Span, require
+from .graph import KINDS, Ref, Span, require
 
 PCM16, XMA, ADPCM, WMA = 0, 4, 6, 7
 RATE = 48000                    # every stock console sound is at or very near it
 HEADER = 2096                   # of a sound in an iwd: the same record a zone has, padded
 XMA_BLOCK, XMA_BUFFER = 8192, 131072
 LOADED, STREAMED = 1, 2
+ALIAS, ALIAS_FILE, ALIAS_FLAGS = 84, 16, 20      # size of an alias, and where its sound and flags are
 MAP_PACK = 3                    # the number of a pack that a zone brings. Its .english.pak is number 6
-SOUND_PACK = 3                  # the kind of a pack index record. 0 is an image pack
 STREAM_FROM = 512 << 10         # console bytes from which a sound the PC keeps in memory is streamed
+LOADED_SOUNDS = 14 << 20        # bytes of sounds kept in memory, as in the stock zombie maps. Beyond it the longest are streamed
 SECTOR = 2048
 ADPCM_COEFFICIENTS = (256, 0, 512, -256, 0, 0, 192, 64, 240, 0, 460, -208, 392, -232)
 WMA_BYTE_RATES = (4000, 6000, 8000, 12000, 20000, 24000)
@@ -226,12 +227,18 @@ class SoundSource:
         for s, job, _ in ready:
             if job and job[3] is not None: jobs.setdefault(job[0], (job[1], job[3]))
         self.encode(jobs)
+        # Short sounds start at once only from memory, so the longest go first.
+        room = LOADED_SOUNDS - sum(r.target.size for x in self.plan.values() if x.typ == 'LoadedSound' for r in x.refs if r.at == 56)
+        sizes, limit = sorted(len(self.cached(job[0])[1]) for s, job, _ in ready if job and s.typ == 'LoadedSound'), STREAM_FROM
+        for n in sizes:
+            room -= n
+            if room < 0: limit = min(limit, n); break
         for s, job, why in ready:
             if job is None: self.plan[s] = self.silence(s, why); continue
             key, channels, loop, _ = job
             frames, data, ticks = self.cached(key)
             self.count("the map's own sounds")
-            if s.typ == 'StreamedSound' or len(data) >= STREAM_FROM:
+            if s.typ == 'StreamedSound' or len(data) >= limit:
                 self.plan[s] = self.streamed(s, key, channels, loop, frames, data); self.count('streamed from its own pack')
             else: self.plan[s] = self.record(s, channels, loop, frames, data, ticks)
 
@@ -282,13 +289,6 @@ class SoundSource:
             struct.pack('>IHBB', MAP_PACK << 24 | self.pack_at[key], RATE, channels, loop)
         return Span('StreamedSound', s.block, 4, 1, 24, 24, head, refs=[Ref(0, self.name(s))])
 
-    def pack_index(self, zone, name):
-        """The asset that makes the game open <name>.all.pak and <name>.<language>.pak when it loads the zone."""
-        text = name.encode() + b'\0'
-        head = Span('PackIndex', 0, 4, 1, 12, 12, struct.pack('>3I', 0xffffffff, SOUND_PACK, MAP_PACK),
-                    refs=[Ref(0, Span('XString', 4, 1, len(text), 1, len(text), text))])
-        return Asset(zone, KINDS.index('packindex'), name, [head])
-
     def record(self, s, channels, loop, frames, data, ticks):
         """A console LoadedSound that takes the place of the PC record s."""
         text = self.name(s)
@@ -314,6 +314,17 @@ class SoundSource:
         """A SoundFile's console bytes: its type follows the record that was chosen."""
         if s.refs:
             x = self.convert(s.refs[0].target); data = bytearray(data); data[4] = LOADED if x.typ == 'LoadedSound' else STREAMED
+        return bytes(data)
+
+    def aliases(self, s, data):
+        """An alias array's console bytes. Each alias repeats its sound's type in two bits of its flags, and the game
+        goes by that: if the two differ it takes one kind of record for the other and crashes."""
+        data = bytearray(data)
+        for r in s.refs:
+            if r.at is None or r.at % ALIAS != ALIAS_FILE or not r.target.refs: continue
+            x, at = self.convert(r.target.refs[0].target), r.at - ALIAS_FILE + ALIAS_FLAGS
+            flags, = struct.unpack_from('>I', data, at)
+            struct.pack_into('>I', data, at, flags & ~(3 << 14) | (LOADED if x.typ == 'LoadedSound' else STREAMED) << 14)
         return bytes(data)
 
     def pack(self, bank, data):

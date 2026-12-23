@@ -224,5 +224,6 @@ class Encoder:
                     d[i+o:i+o+4] = d[i+o:i+o+4][::-1]
         if self.sounds is not None:
             if t == 'SoundFile': d = self.sounds.file(s, d)
+            if t == 'snd_alias_t': d = self.sounds.aliases(s, d)
             if t == 'SndBank': d = self.sounds.pack(s.string(0).decode('latin1'), d)
         return replace(s, data=bytes(d), size=len(d), width=w, refs=refs)

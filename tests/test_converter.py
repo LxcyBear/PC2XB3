@@ -166,6 +166,11 @@ class BlackOps(unittest.TestCase):
             for n in ('mod', 'zombie_x', 'zombie_x_patch', 'other'): (Path(d)/(n + '.ff')).touch()
             self.assertEqual([f.stem for f in blackops.sources(Path(d)/'zombie_x.ff')], ['zombie_x_patch', 'zombie_x', 'mod'])
 
+    def test_collision_tree_children_keep_their_order(self):
+        from bo1.fields import convert
+        out = convert('cLeafBrushNode_s', struct.pack('<BxhIffHH', 1, 0, 0x8033601, 283.5, 894.0, 70, 256))
+        self.assertEqual(bytes(out), struct.pack('>BxhIffHH', 1, 0, 0x8033601, 283.5, 894.0, 70, 256))
+
     def test_sound_lengths_and_loops(self):
         from bo1 import sounds
         pcm = sounds.decode(sounds.ADPCM, 24000, 1, 0, bytes(262 * 4))       # four silent blocks that do not say their length
@@ -176,6 +181,22 @@ class BlackOps(unittest.TestCase):
         self.assertEqual((v[2], v[8], v[10], v[13]), (1024, sounds.XMA, 0, len(x.refs[2].target.data)))
         self.assertEqual((x.string(0), len(x.refs[1].target.data)), (b'a.xm4', 4 * v[11]))
 
+    def test_image_pack(self):
+        from bo1 import textures
+        self.assertEqual(textures.split(1024, 1024, 11, textures.DXT1), [128, 32, 8])       # as the stock ones
+        self.assertEqual(textures.split(512, 512, 10, textures.DXT5), [64, 16, 4, 4])
+        self.assertEqual(textures.split(1024, 64, 11, textures.DXT5), [32])
+        self.assertEqual(textures.split(64, 64, 7, textures.DXT1), [])
+        big, small = b'b' * 8192, b's' * 4096
+        with tempfile.TemporaryDirectory() as d:
+            pack = textures.ImagePack(Path(d)/'m.pak')
+            self.assertEqual([pack.add(big + small, [2]), pack.add(big + big, [2]), pack.add(big + small, [2])], [0, 2, 0])
+            pack.close(); b = (Path(d)/'m.pak').read_bytes(); self.assertEqual(len(list(Path(d).iterdir())), 1)
+        h = struct.unpack_from('>7I4I4H', b)
+        self.assertEqual(h[3:], (4, 2048, 2048, 1, 7, 1, 11, 3, 4, 2, 4, 4))
+        read = lambda i: b[h[7+i]*2048:][:h[11+i]*2048]
+        self.assertEqual([read(i) for i in range(4)], [big, small, big, big])
+
     def test_sound_pack(self):
         from bo1 import sounds
         a, b = b'a' * 4096, b'b' * 2048
@@ -183,6 +204,10 @@ class BlackOps(unittest.TestCase):
         for k, d in (('a', a), ('b', b), ('a', a)): x = source.streamed(s, k, 2, 1, 100, d)
         self.assertEqual(x.data[8:].hex(), '00001000' '00000064' '03000000' 'bb80' '02' '01')
         self.assertEqual(len(source.pack_data), 2)          # the same audio is stored once
+        source.plan[s] = x; f = Span('SoundFile', 4, 4, 1, 8, 8, bytes(8), refs=[Ref(0, s)])
+        alias = Span('snd_alias_t', 4, 4, 2, 84, 168, bytes(168), refs=[Ref(84 + 16, f)])
+        flags = struct.unpack('>42I', source.aliases(alias, struct.pack('>42I', *[0xffff7fff] * 42)))
+        self.assertEqual((flags[5], flags[21 + 5]), (0xffff7fff, 0xffffbfff))       # loaded became streamed
         pack = sounds.pack_file(source.pack_data); head = struct.unpack_from('>9I', pack)
         self.assertEqual((head[0], *head[3:]), (0x70616b32, 2, 2048, 2048, 0, 1, 3))
         self.assertEqual((pack[head[7]*2048:][:4096], pack[head[8]*2048:]), (a, b))

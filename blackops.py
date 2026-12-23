@@ -19,6 +19,7 @@ OBSERVERS = T5/'schema/prebuilt'
 # Zones the game loads before every zombies map, then the ones that lend compiled shaders and stock assets.
 BASE = ('common_zombie', 'code_post_gfx')
 STOCK = ('zombie_pentagon', 'zombie_theater', 'flashpoint', 'mp_duga')
+SHADERS = ('mp_hanoi', 'mp_crisis', 'common_mp', 'mp_radiation', 'int_escape')      # opened for a map with shaders the others lack
 # The console plays <map>_load.bik while a map loads and waits forever without one. PC videos stall it.
 LOADING = 'zombie_theater_load.bik'
 CREDIT = 'Converted Using PC2XB3 made by Lxcy'      # as in tools/source-driven/map_listing.py
@@ -29,10 +30,10 @@ FOLDERS = (('pc', 'PC Black Ops', 'The folder with BlackOps.exe, main and zone')
 ENCODER = 'bo1-encoder.exe'         # made from the SDK by setup: World at War's stream encoder with 8 KB blocks
 NO_SOUND = ("warning: without the Xbox 360 SDK, the map authors' own sounds are silent. Stock sounds still work. "
             'Run setup again with --sdk to include them')
-# Unpacked size in MB of a map's PC fast files. The largest that has run is 43 (Perk Hall), 171 did not load (Derberg).
-PROVEN, TOO_LARGE = 43, 171
-# The part of a converted map that stays in main memory, in MB. Stock maps use up to 77, and 84 did not load.
-MEMORY = 77
+# Unpacked size in MB of the largest map's PC fast files that has run, in Xenia (Derberg).
+PROVEN = 172
+# The memory in MB the game sets aside for a converted map. 135 has loaded in Xenia, and 141 ran out of memory.
+MEMORY = 135
 
 
 PROJECTS = (T5/'T5Zone', ROOT/'tools/source-driven/TextureEncode')
@@ -77,7 +78,7 @@ def prerequisites(paths):
     pc, xbox, key = (paths.get(k) for k in ('pc', 'xbox', 'key'))
     bad = 'folder not chosen' if not pc else missing_files(pc, ['BlackOps.exe']) or ('' if list((pc/'main').glob('*.iwd')) else 'not found: main/*.iwd')
     yield 'PC Black Ops', 'MISSING' if bad else 'OK', bad or str(pc)
-    bad = 'folder not chosen' if not xbox else missing_files(xbox, [n + '.ff' for n in BASE + STOCK] + [LOADING])
+    bad = 'folder not chosen' if not xbox else missing_files(xbox, [n + '.ff' for n in BASE + STOCK + SHADERS] + [LOADING])
     yield 'Xbox 360 Black Ops', 'MISSING' if bad else 'OK', bad or str(xbox)
     bad = 'file not chosen' if not key else '' if read_key(key) else 'the file must hold the 64 character key and nothing else'
     yield 'Zone key', 'MISSING' if bad else 'OK', bad
@@ -88,7 +89,7 @@ def prerequisites(paths):
     used = settings() if CONFIG.exists() else {}
     if not used: bad = 'not done yet'
     elif any(paths.get(k) and os.path.normcase(paths[k]) != os.path.normcase(v) for k, v in used.items()): bad = 'the folders have changed since the last setup'
-    elif unbuilt() or not all((used['xbox']/(n + '.ff')).is_file() and all(p.is_file() for p in stock_files(used['xbox']/(n + '.ff'))) for n in BASE + STOCK): bad = 'not complete'
+    elif unbuilt() or not all((used['xbox']/(n + '.ff')).is_file() and all(p.is_file() for p in stock_files(used['xbox']/(n + '.ff'))) for n in BASE + STOCK + SHADERS): bad = 'not complete'
     else: bad = ''
     yield 'Setup', 'MISSING' if bad else 'OK', bad
 
@@ -148,7 +149,7 @@ def setup(args):
         script(ROOT/'tools/oat-xenon/xma/build_encoder.py', sdk.resolve(), AUDIO/ENCODER, '--stream', '--block-kb', '8', quiet=True)
     elif not (AUDIO/ENCODER).exists(): print(NO_SOUND)
     print('reading the stock game files', flush=True)
-    files = [paths['xbox']/(n + '.ff') for n in BASE + STOCK]
+    files = [paths['xbox']/(n + '.ff') for n in BASE + STOCK + SHADERS]
     with ThreadPoolExecutor(3) as pool:
         for f, _ in zip(files, pool.map(read_stock, files)): print('  ' + f.stem, flush=True)
     CONFIG.write_text(json.dumps({k: str(v) for k, v in paths.items()}, indent=1) + '\n', 'utf8')
@@ -172,14 +173,13 @@ def sources(f):
 
 
 def size_rating(f):
-    """('OK', 'WARNING' or 'TOO LARGE', reason, short text), from the unpacked size of the map's fast files."""
+    """('OK' or 'WARNING', reason, short text), from the unpacked size of the map's fast files."""
     try: size = sum(map(unpacked, sources(f)))
     except (OSError, struct.error, ValueError): size = 0
     if not size: return 'WARNING', 'The size of this map could not be read, so it may be too large for the console.', 'This map may be compatible.'
     says = f'Its fast files unpack to {size:.0f} MB'
-    if size <= PROVEN + 10: return 'OK', f'This map should fit on the console. {says}.', 'This map is compatible.'
-    if size < TOO_LARGE - 20: return 'WARNING', f'This map may be too large for the console. {says}: {PROVEN} MB has run and {TOO_LARGE} MB has not.', f'This map may be compatible. Size: {size:.0f} MB'
-    return 'TOO LARGE', f'This map is too large for the console. {says}, and a map of {TOO_LARGE} MB did not load.', f'This map is likely to not work. Size: {size:.0f} MB'
+    if size <= PROVEN: return 'OK', f'This map should fit. {says}, and a map of {PROVEN} MB has run in Xenia.', 'This map is compatible.'
+    return 'WARNING', f'This map may be too large. {says}, and the largest that has run is {PROVEN} MB.', f'This map may be compatible. Size: {size:.0f} MB'
 
 
 def list_maps(args):
@@ -203,26 +203,25 @@ def convert_one(args, source):
     if name.lower().endswith(('_load', '_patch')) or name.lower() == 'mod': stop('pass the main map fast file')
     if len(name) > 31 or not re.fullmatch(r'\w+', name): stop(f'the game cannot start a map called {name}')
     rating, why, _ = size_rating(source)
-    if rating == 'TOO LARGE' and not args.allow_too_large: stop(f'{name} was skipped. {why} Use --allow-too-large to convert it anyway')
     if rating != 'OK': print('  size warning: ' + why, flush=True)
     use_key(paths); folder = source.parent; title = args.title or arena_title(folder, name)
     print(f'converting {title}', flush=True)
     with ThreadPoolExecutor(3) as pool:
-        pc = pool.map(read_pc, sources(source)); zones = pool.map(read_stock, [paths['xbox']/(n + '.ff') for n in BASE + STOCK])
+        pc = pool.map(read_pc, sources(source)); zones = pool.map(read_stock, [paths['xbox']/(n + '.ff') for n in BASE + STOCK + SHADERS])
         pc, zones = list(pc), list(zones)
     work = CACHE/'maps'/name; work.mkdir(parents=True, exist_ok=True); zone = work/(name + '.zone')
     options = [x for pair in pc for x in ('--pc', *pair)]
-    for i, pair in enumerate(zones): options += ['--base' if i < len(BASE) else '--stock', *pair]
+    for i, pair in enumerate(zones): options += ['--base' if i < len(BASE) else '--stock' if i < len(BASE + STOCK) else '--shaders', *pair]
     # Like the game, a later archive's files win over an earlier one's.
     for archive in sorted(folder.glob('*.iwd'), reverse=True): options += ['--iwd', archive]
     script(T5/'convert_zone.py', zone, name, *options, '--images', folder, '--game', paths['pc']/'main', *(['--encoder', AUDIO/ENCODER] if (AUDIO/ENCODER).is_file() else []), '--audio-cache', CACHE/'audio', '--summary', work/'summary.txt', quiet=True)
     for line in (work/'summary.txt').read_text('utf8').splitlines(): print('  ' + line, flush=True)
-    with zone.open('rb') as f: main = struct.unpack('>9I', f.read(36))[6] / 2**20
-    if main > MEMORY: print(f'  warning: the map needs {main:.0f} MB of main memory. Stock maps use up to {MEMORY} MB, so it may not load', flush=True)
+    with zone.open('rb') as f: needs = struct.unpack('>I', f.read(4))[0] / 2**20
+    print(f'  the map needs {needs:.0f} MB of memory', flush=True)
+    if needs > MEMORY: print(f'  warning: the largest map that has loaded needs {MEMORY} MB, so this one may not', flush=True)
     out = args.out.resolve()/name; out.mkdir(parents=True, exist_ok=True); part = work/(name + '.ff')
     run(zone_tool(), 'encode', zone, part, name, quiet=True); shutil.move(part, out/(name + '.ff')); zone.unlink()
-    for kind in ('all', 'english'):       # the map's own streamed sounds
-        pack = f'{name}_snd.{kind}.pak'
+    for pack in (f'{name}.pak', f'{name}_snd.all.pak', f'{name}_snd.english.pak'):       # its streamed pictures and sounds
         if (work/pack).is_file(): shutil.move(work/pack, out/pack)
         else: (out/pack).unlink(missing_ok=True)      # of an earlier conversion
     shutil.copy2(paths['xbox']/LOADING, out/(name + '_load.bik'))

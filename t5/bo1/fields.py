@@ -57,6 +57,9 @@ def flat(D,t):
         if r['union']:
             sz=r['size']
             if sz==4: return 4,4,(('',0,4,'n'),)
+            # A collision tree node ends in two 16-bit child offsets. Swapped as one word they change places, the game
+            # takes the wrong branch and players fall through the floor.
+            if t=='cLeafBrushNodeData_t': return sz,r['align'],(('u0',0,4,'n'),('u4',4,4,'n'),('u8',8,2,'n'),('u10',10,2,'n'))
             if sz%4==0: return sz,r['align'],tuple((f'u{i}',i,4,'n') for i in range(0,sz,4))
             return sz,r['align'],tuple((f'u{i}',i,1,'n') for i in range(sz))
         out=[]; fs=r['fields']
