@@ -1,5 +1,5 @@
 """Checks that need no game files. Run: python3 -m unittest discover tests"""
-import importlib.util, io, struct, sys, tempfile, unittest
+import importlib.util, io, struct, sys, tempfile, unittest, zlib
 from types import SimpleNamespace
 from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
@@ -233,6 +233,13 @@ class BlackOps(unittest.TestCase):
         self.assertIn('longname\t\t"The Best Map"', text); self.assertNotIn('author', text)
         with tempfile.TemporaryDirectory() as d:
             (Path(d)/'map.arena').write_text(text); self.assertEqual(pc2xb3.arena_title(Path(d), 'zombie_x'), 'The Best Map')
+
+    def test_title_from_the_map_files(self):
+        with tempfile.TemporaryDirectory() as d:
+            f = Path(d)/'zombie_x.ff'; (Path(d)/'mod.arena').write_text('{\n\tmap\t"zombie_x"\n\tlongname\t"MOD_LEVEL_X_CAPS"\n}')
+            self.assertEqual(blackops.own_title(f), 'X')
+            f.write_bytes(bytes(12) + zlib.compress(b'\xffzombie_x\0MOD_LEVEL_X_CAPS\0\xff\xff^1Map X\0MOD_LEVEL_X_CAPS\0Other\0MOD_LEVEL_Y\0'))
+            self.assertEqual(blackops.own_title(f), 'Map X')
 
 
 class BlackOpsLoading(unittest.TestCase):

@@ -5,7 +5,7 @@
   bo1 list FOLDER                                             maps found in a folder
   bo1 convert MAP [MAP ...] [--title T --author A]            a mod folder or its map .ff
 """
-import hashlib, importlib.util, json, os, re, shutil, struct, sys
+import hashlib, importlib.util, json, os, re, shutil, struct, sys, zlib
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import pc2xb3
@@ -197,6 +197,22 @@ def list_maps(args):
     for f in maps_in(args.folder): print(f'{size_rating(f)[0]}\t{arena_title(f.parent, f.stem)}\t{f}')
 
 
+def own_title(f):
+    """The author's title of a map. mod.arena has it, or the name of a text in the map's fast files.
+    Without one it is made from the file's name."""
+    title = arena_title(f.parent, f.stem)
+    if title != f.stem: return title
+    names = [m[2] for a in sorted(f.parent.glob('*.arena')) for m in re.finditer(r'\bmap"?\s+"(\w+)"[^{}]*?\blongname"?\s+"((?:MOD|MENU)_\w+)"', a.read_text('latin1'), re.I) if m[1].lower() == f.stem.lower()]
+    for source in sources(f) if names else ():
+        try: data = zlib.decompressobj().decompress(source.read_bytes()[12:])
+        except (OSError, zlib.error): continue
+        # A text is stored in front of its name.
+        for text in re.findall(rb'([\x20-\x7e]{1,60})\0' + names[0].encode() + rb'\0', data):
+            text = re.sub(r'\^\d', '', text.decode()).strip()
+            if text and text.lower() != f.stem.lower(): return text       # a menu has the map's name there
+    return re.sub('^(zombie|zm)_', '', f.stem, flags=re.I).replace('_', ' ').strip().title() or f.stem
+
+
 def convert(args):
     pc2xb3.convert_all(args, maps_in, convert_one)
 
@@ -215,7 +231,7 @@ def convert_one(args, source):
     if len(name) > 31 or not re.fullmatch(r'\w+', name): stop(f'the game cannot start a map called {name}')
     rating, why, _ = size_rating(source)
     if rating != 'OK': print('  size warning: ' + why, flush=True)
-    use_key(paths); folder = source.parent; title = args.title or arena_title(folder, name)
+    use_key(paths); folder = source.parent; title = args.title or own_title(source)
     print(f'converting {title}', flush=True)
     with ThreadPoolExecutor(3) as pool:
         pc = pool.map(read_pc, sources(source)); zones = pool.map(read_stock, [paths['xbox']/(n + '.ff') for n in BASE + STOCK + SHADERS])
