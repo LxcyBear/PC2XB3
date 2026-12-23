@@ -19,7 +19,7 @@ OBSERVERS = T5/'schema/prebuilt'
 # Zones the game loads before every zombies map, then the ones that lend compiled shaders and stock assets.
 BASE = ('common_zombie', 'code_post_gfx')
 STOCK = ('zombie_pentagon', 'zombie_theater', 'flashpoint', 'mp_duga')
-SHADERS = ('mp_hanoi', 'mp_crisis', 'common_mp', 'mp_radiation', 'int_escape')      # opened for a map with shaders the others lack
+SHADERS = ('mp_hanoi', 'mp_crisis', 'common_mp', 'mp_radiation', 'int_escape', 'mp_russianbase', 'creek_1', 'rebirth')      # opened for a map with shaders the others lack
 # The console plays <map>_load.bik while a map loads and waits forever without one. This one is for maps with
 # no movie or picture of their own.
 LOADING = 'zombie_theater_load.bik'
@@ -199,7 +199,7 @@ def list_maps(args):
 
 def own_title(f):
     """The author's title of a map. mod.arena has it, or the name of a text in the map's fast files.
-    Without one it is made from the file's name."""
+    Without one it is the name of the mod's folder, or made from the file's name."""
     title = arena_title(f.parent, f.stem)
     if title != f.stem: return title
     names = [m[2] for a in sorted(f.parent.glob('*.arena')) for m in re.finditer(r'\bmap"?\s+"(\w+)"[^{}]*?\blongname"?\s+"((?:MOD|MENU)_\w+)"', a.read_text('latin1'), re.I) if m[1].lower() == f.stem.lower()]
@@ -210,6 +210,10 @@ def own_title(f):
         for text in re.findall(rb'([\x20-\x7e]{1,60})\0' + names[0].encode() + rb'\0', data):
             text = re.sub(r'\^\d', '', text.decode()).strip()
             if text and text.lower() != f.stem.lower(): return text       # a menu has the map's name there
+    folder = f.parent.resolve().name
+    if f.with_name('mod.ff').is_file() and folder.lower() not in ('mod', 'mods', 'usermaps', f.stem.lower()):
+        folder = re.sub('(?<=[a-z])(?=[A-Z])', ' ', folder.replace('_', ' ')).strip()      # BabelTower
+        return folder.title() if folder.islower() else folder
     return re.sub('^(zombie|zm)_', '', f.stem, flags=re.I).replace('_', ' ').strip().title() or f.stem
 
 
@@ -253,6 +257,8 @@ def convert_one(args, source):
     for pack in (f'{name}.pak', f'{name}_snd.all.pak', f'{name}_snd.english.pak'):       # its streamed pictures and sounds
         if (work/pack).is_file(): shutil.move(work/pack, out/pack)
         else: (out/pack).unlink(missing_ok=True)      # of an earlier conversion
+    shutil.rmtree(out/'scripts', ignore_errors=True)      # of an earlier conversion
+    if (work/'scripts').is_dir(): shutil.move(work/'scripts', out/'scripts')
     script(T5/'loading.py', folder, name, out, '--stock', paths['xbox']/LOADING, *(['--image', args.preview.resolve()] if args.preview else []), quiet=True)
     text = f'{args.description.strip()} {CREDIT}'.strip()
     (out/'map.arena').write_text(arena(name, dict(longname=title, author=args.author, revision=args.map_version, description=text)), 'utf8')

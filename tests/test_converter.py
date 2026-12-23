@@ -234,6 +234,20 @@ class BlackOps(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             (Path(d)/'map.arena').write_text(text); self.assertEqual(pc2xb3.arena_title(Path(d), 'zombie_x'), 'The Best Map')
 
+    def test_own_versions_of_stock_scripts(self):
+        import struct
+        from collections import Counter
+        from types import SimpleNamespace as N
+        from bo1.build import Build, KINDS, script_text
+        def raw(name, text, order):
+            z = zlib.compress(text); body = text if name.endswith('.atr') else struct.pack(order + 'II', len(text), len(z)) + z + b'\0'
+            return N(name=name, header=N(refs=[N(at=8, target=N(data=body))]))
+        b = Build.__new__(Build); b.own_scripts, b.log = {}, Counter()
+        kind = KINDS.index('rawfile'); b.base_assets = {(kind, 'maps/_a.gsc'): raw('maps/_a.gsc', b'main()\n{\n}\n\0', '>')}
+        self.assertEqual(script_text(raw('x.atr', b'anim\0', '<'), '<'), b'anim\0')
+        b.keep_script('maps/_a.gsc', script_text(raw('maps/_a.gsc', b'// same\r\nmain()\r\n{\r\n}\0', '<'), '<')); self.assertEqual(b.own_scripts, {})
+        b.keep_script('maps/_A.gsc', b'main()\n{\n\tb();\n}\0'); self.assertEqual(b.own_scripts, {'maps/_a.gsc': b'main()\n{\nb();\n}\n'})
+
     def test_simpler_shaders(self):
         from bo1.build import simpler
         self.assertEqual(simpler('mc_l_sm_b0c0d0n0s0_hero')[:2], ['mc_l_sm_b0c0n0s0_hero', 'mc_l_sm_b0c0d0n0_hero'])
@@ -246,6 +260,12 @@ class BlackOps(unittest.TestCase):
             self.assertEqual(blackops.own_title(f), 'X')
             f.write_bytes(bytes(12) + zlib.compress(b'\xffzombie_x\0MOD_LEVEL_X_CAPS\0\xff\xff^1Map X\0MOD_LEVEL_X_CAPS\0Other\0MOD_LEVEL_Y\0'))
             self.assertEqual(blackops.own_title(f), 'Map X')
+
+    def test_title_from_the_mod_folder(self):
+        with tempfile.TemporaryDirectory() as d:
+            for folder, title in ('BabelTower', 'Babel Tower'), ('apartment', 'Apartment'), ("Clippy's World", "Clippy's World"), ('mods', 'X'):
+                f = Path(d)/folder/'zombie_x.ff'; f.parent.mkdir(); f.with_name('mod.ff').write_bytes(b'')
+                self.assertEqual(blackops.own_title(f), title)
 
 
 class BlackOpsLoading(unittest.TestCase):

@@ -14,6 +14,7 @@ import itertools
 import re
 import argparse
 import os
+import shutil
 import struct
 import zipfile
 import zlib
@@ -28,6 +29,7 @@ from .fields import flat
 from .textures import ImagePack, PackedImages, TextureSource
 from .sounds import SoundSource, pack_file
 from .iwi import decode
+from .scripts import strip
 
 TECHSET = KINDS.index('techniqueset')
 IMAGE = KINDS.index('image')
@@ -103,11 +105,25 @@ def pack_index(zone, name, kind):
     return Asset(zone, KINDS.index('packindex'), name, [head])
 
 
+SCRIPTS = ('.gsc', '.csc', '.atr')
+
+
+def script_text(a, order):
+    """The text of a raw file asset, from a PC ('<') or console ('>') zone."""
+    body = bytes(next(r for r in a.header.refs if r.at == 8).target.data)
+    if a.name.lower().endswith('.atr'): return body      # animation trees are not packed
+    size, packed = struct.unpack_from(order + 'II', body)
+    text = zlib.decompress(body[8:8 + packed])
+    require(len(text) == size, ('script size', a))
+    return text
+
+
 class Build:
     def __init__(self, pcs, stock, textures, base=(), from_stock=(), complete_from=None, loose_scripts=(), sounds=None, name='map', shaders=()):
         self.shaders = list(shaders)      # (zone, layout) of more stock zones, opened only for technique sets
         self.pcs, self.stock, self.name = pcs, stock, name
         self.loose_scripts = loose_scripts
+        self.own_scripts = {}             # the map's versions of scripts a base zone has: name -> text
         self.complete_from = complete_from
         if complete_from is not None and getattr(complete_from, 'scripts', None):
             self.seed_scripts = list(complete_from.scripts)
@@ -205,6 +221,7 @@ class Build:
             # No usable PC pixels anywhere, but a stock console image of that name, or a stand-in.
             out = s; self.log['image from stock (no PC pixels)' if s.name == a.name else 'image stand-in'] += 1
         elif not a.external and self.in_base(a.kind, a.name):
+            if KINDS[a.kind] == 'rawfile' and a.name.lower().endswith(SCRIPTS): self.keep_script(a.name, script_text(a, '<'))
             out = self.stock_asset(a.kind, ',' + a.name) or self.reference(a)
             self.log['reference to base zone'] += 1
         if out.external and not self.in_base(out.kind, out.name) and KINDS[out.kind] == 'material':
@@ -263,6 +280,15 @@ class Build:
                     roots.append(a); have.add(a.identity); self.log['added from stock map'] += 1
         return roots
 
+    def keep_script(self, name, text):
+        """The console keeps the base zone's script when a map brings one of the same name, so the map's goes into a
+        file of its own, which CoD Xe loads in its place."""
+        text, k = strip(text.rstrip(b'\0')), name.lower().replace('\\', '/')
+        base = self.base_assets[(KINDS.index('rawfile'), name.lower())]
+        if k in self.own_scripts or text == strip(script_text(base, '>').rstrip(b'\0')): return
+        require(re.fullmatch(r'[\w-]+(/[\w-]+)*\.\w+', k), ('script name', name))
+        self.own_scripts[k] = text; self.log['own version of a stock script'] += 1
+
     def loose_rawfiles(self, by_id):
         """Scripts the PC game loads from the map's iwd: the console has no loose files, so each one the zones lack
         becomes a raw file asset, made like a PC one (a copy of the zone's first raw file with this name and text)."""
@@ -270,11 +296,12 @@ class Build:
                          and {r.at for r in a.header.refs} >= {0, 8}), None)
         out = []
         for name, text in self.loose_scripts:
-            if template is None or key(template.kind, name) in by_id or self.in_base(template.kind, name):
-                continue
+            if template is None or key(template.kind, name) in by_id: continue
+            if self.in_base(template.kind, name):
+                self.keep_script(name, text); continue
             text = text.rstrip(b'\0') + b'\0'
             packed = zlib.compress(text)
-            buf = struct.pack('<II', len(text), len(packed)) + packed + b'\0'
+            buf = text if name.lower().endswith('.atr') else struct.pack('<II', len(text), len(packed)) + packed + b'\0'
             text_name = name.encode() + b'\0'
             h = template.header
             refs = []
@@ -411,7 +438,7 @@ def main(argv):
     loose = []
     for path in a.iwd:
         with zipfile.ZipFile(path) as z:
-            loose += [(n, z.read(n)) for n in z.namelist() if n.lower().endswith(('.gsc', '.csc'))]
+            loose += [(n, z.read(n)) for n in z.namelist() if n.lower().endswith(SCRIPTS)]
     b = Build(pcs, stock, tex, base, a.from_stock, stock[a.complete_from] if a.complete_from is not None else None,
               loose, SoundSource(a.encoder, a.audio_cache, a.iwd, a.game), a.name, a.shaders)
     tex.pack = ImagePack(Path(a.out).with_name(a.name + '.pak'))
@@ -421,6 +448,11 @@ def main(argv):
     finally:
         tex.close(); tex.pack.close(done)
     with open(a.out, 'wb') as f: f.write(data)
+    scripts = Path(a.out).with_name('scripts')
+    shutil.rmtree(scripts, ignore_errors=True)
+    for name, text in b.own_scripts.items():
+        f = scripts / name
+        f.parent.mkdir(parents=True, exist_ok=True); f.write_bytes(text)
     for kind, entries in (('all', b.sounds.pack_data), ('english', [])):
         pack = Path(a.out).with_name(f'{a.name}_snd.{kind}.pak')
         pack.unlink(missing_ok=True)
@@ -434,6 +466,7 @@ def main(argv):
     if a.summary:
         lines = []
         own, silent = b.sounds.log.get("the map's own sounds", 0), b.sounds.silent
+        if b.own_scripts: lines.append(f"{len(b.own_scripts)} of the game's scripts are replaced by the map's own")
         if own: lines.append(f"{own} of the map's own sounds were converted")
         if silent and not b.sounds.encoder:
             lines.append(f"warning: {len(silent)} of the map's own sounds are silent, because the Xbox 360 SDK's encoder is not there")
