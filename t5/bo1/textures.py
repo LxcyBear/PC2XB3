@@ -5,6 +5,7 @@ game's. PC2XB3's Xenos encoder (tools/source-driven/TextureEncode) tiles the lev
 header. On the stock common_zombie images both match the console's own.
 """
 import hashlib
+import io
 import struct
 import os
 import shutil
@@ -44,14 +45,30 @@ def shrink(w, h, fmt, levels, cube, linear, max_size):
             linear, w, h = bytes(out), w // 2, h // 2
     return w, h, fmt, levels, cube, linear
 
+# Formats that add_levels takes, and Pillow's names of the compressed ones: (in a file, when saving)
+COMPRESSED = {DXT1: (b'DXT1', 'DXT1'), DXT3: (b'DXT3', 'DXT3'), DXT5: (b'DXT5', 'DXT5'), DXN: (b'ATI2', 'BC5')}
+CAN_ADD_LEVELS = {ARGB, XRGB, *COMPRESSED}
+
+
 def add_levels(w, h, fmt, linear):
-    """Mip levels for an uncompressed image that has only one, so that it can be streamed."""
+    """Mip levels for an image that has only one, so that it can be streamed or made smaller."""
     from PIL import Image
-    # Each byte is averaged by itself, so the order of the channels does not matter.
-    im, out, levels = Image.frombytes('RGBA', (w, h), linear), [linear], 1
+    if fmt in COMPRESSED:
+        code, name = COMPRESSED[fmt]
+        head = struct.pack('<4s7I44x2I4s20x5I', b'DDS ', 124, 0x81007, h, w, len(linear), 0, 1, 32, 4, code, 0x1000, 0, 0, 0, 0)
+        im = Image.open(io.BytesIO(head + linear)); im.load()
+
+        def data(im):
+            x, y = (-(-n // 4) * 4 for n in im.size)        # whole blocks
+            f = io.BytesIO(); (im if im.size == (x, y) else im.resize((x, y), Image.Resampling.NEAREST)).save(f, 'DDS', pixel_format=name)
+            return f.getvalue()[148 if name == 'BC5' else 128:]     # after the header
+    else:
+        # Each byte is averaged by itself, so the order of the channels does not matter.
+        im, data = Image.frombytes('RGBA', (w, h), linear), Image.Image.tobytes
+    out, levels = [linear], 1
     while max(w, h) > 1:
         w, h = max(1, w >> 1), max(1, h >> 1)
-        im = im.resize((w, h), Image.Resampling.BOX); out.append(im.tobytes()); levels += 1
+        im = im.resize((w, h), Image.Resampling.BOX); out.append(data(im)); levels += 1
     return levels, b''.join(out)
 
 
@@ -181,7 +198,7 @@ class TextureSource:
         self.pack = None             # an ImagePack for images that are streamed
         self.extra, self.copied = [], []        # PackedImages for images the PC files lack, and the names taken from them
         self.streamed = set()        # names of the images that may be
-        self.resident = {}           # record of an image kept in memory -> (its pixel bytes, largest side, levels)
+        self.resident = {}           # record of an image kept in memory -> (its pixel bytes, largest side, can be made smaller)
         self.used = {}               # (w, h, format, levels, cube) -> bytes the console needs of such an image
 
     def read(self, name):
@@ -225,7 +242,7 @@ class TextureSource:
         x = bytearray(found.data); names = [replace(r, at=148) for r in s.refs if r.at == 44]
         pixels = next((r.target for r in found.refs if r.at == 72 and r.target.data is not None), None)
         if pixels is not None:
-            data = bytes(pixels.data); self.resident[s] = len(data), max(struct.unpack_from('>2H', x, 60)), 1
+            data = bytes(pixels.data); self.resident[s] = len(data), max(struct.unpack_from('>2H', x, 60)), False
             return replace(s, data=bytes(x), size=156, width=156, refs=[*names, Ref(72, Span('unsigned char', PIXEL_BLOCK, PIXEL_ALIGN, len(data), 1, len(data), data))])
         entries = [struct.unpack_from('>I', x, 92 + 12*i)[0] for i in range(x[144])]          # smallest first
         if not entries or self.pack is None: return None
@@ -258,7 +275,8 @@ class TextureSource:
                 self.missing.append((name, str(e)))
                 w, h, fmt, levels, cube, linear = placeholder(name)
         stream = self.pack is not None and name.lower() in self.streamed and not cube
-        if stream and levels == 1 and fmt in (ARGB, XRGB) and min(w, h) >= 64:
+        too_large = self.max_size and max(w, h) > self.max_size and fmt in COMPRESSED and not cube
+        if (stream or too_large) and levels == 1 and fmt in CAN_ADD_LEVELS and min(w, h) >= 64 and not (w & w-1 or h & h-1):
             levels, linear = add_levels(w, h, fmt, linear)
         limit = min(self.max_size or MAX_STREAMED, MAX_STREAMED) if levels > 1 else self.max_size
         if limit and max(w, h) > limit:
@@ -291,7 +309,7 @@ class TextureSource:
             for i, row in enumerate(reversed(rows)): struct.pack_into('>4HI', x, 84 + 12*i, *row)
             x[144] = len(rows); x[145] = b[11] & 63         # track: only groups images
             return replace(s, data=bytes(x), size=156, width=156, refs=names)
-        self.resident[s] = len(pixels), max(w, h), levels
+        self.resident[s] = len(pixels), max(w, h), levels > 1 or fmt in COMPRESSED and not cube and min(w, h) >= 64 and not (w & w-1 or h & h-1)
         px = Span('unsigned char', PIXEL_BLOCK, PIXEL_ALIGN, len(pixels), 1, len(pixels), pixels)
         refs = [*names, Ref(72, px)]     # loader order: name, then pixels
         return replace(s, data=bytes(x), size=156, width=156, refs=refs)

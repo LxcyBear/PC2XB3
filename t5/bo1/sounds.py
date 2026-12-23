@@ -198,7 +198,7 @@ class SoundSource:
 
     def add_banks(self, banks):
         """Decide on the console record of every sound in the PC banks, and encode those that need it."""
-        jobs, waiting = {}, []
+        waiting, copies = [], {}        # copies: PC record of a sound that has a stock one -> bytes that keeps in memory
         for bank in banks:
             for f in self.files(bank):
                 s = f.refs[0].target
@@ -207,6 +207,7 @@ class SoundSource:
                 if x is not None and self.same(s, x):
                     # A copy: every record of the bank keeps its own, as on the PC.
                     self.plan[s] = replace(x, refs=[replace(r, target=replace(r.target)) for r in x.refs])
+                    if x.typ == 'LoadedSound': copies[s] = sum(r.target.size for r in x.refs if r.at == 56)
                     self.count('sounds from the stock game'); continue
                 waiting.append(s)
 
@@ -223,16 +224,28 @@ class SoundSource:
         if self.encoder is None:
             for s in waiting: self.plan[s] = self.silence(s, 'no encoder')
             return
-        with ThreadPoolExecutor(self.workers) as pool: ready = list(pool.map(prepare, waiting))
-        for s, job, _ in ready:
-            if job and job[3] is not None: jobs.setdefault(job[0], (job[1], job[3]))
-        self.encode(jobs)
+
+        def encoded(sounds):
+            with ThreadPoolExecutor(self.workers) as pool: ready = list(pool.map(prepare, sounds))
+            jobs = {}
+            for s, job, _ in ready:
+                if job and job[3] is not None: jobs.setdefault(job[0], (job[1], job[3]))
+            self.encode(jobs)
+            return ready
+        ready = encoded(waiting)
         # Short sounds start at once only from memory, so the longest go first.
-        room = LOADED_SOUNDS - sum(r.target.size for x in self.plan.values() if x.typ == 'LoadedSound' for r in x.refs if r.at == 56)
-        sizes, limit = sorted(len(self.cached(job[0])[1]) for s, job, _ in ready if job and s.typ == 'LoadedSound'), STREAM_FROM
+        sizes = sorted([*copies.values(), *(len(self.cached(job[0])[1]) for s, job, _ in ready if job and s.typ == 'LoadedSound')])
+        room, limit = LOADED_SOUNDS, STREAM_FROM
         for n in sizes:
             room -= n
-            if room < 0: limit = min(limit, n); break
+            if room < 0:
+                limit = min(limit, n)
+                # Stock sounds are streamed as the PC's version of them, from the map's own pack.
+                for s, job, why in encoded([s for s, n in copies.items() if n >= limit]):
+                    if job is None: continue
+                    key, channels, loop, _ = job
+                    self.plan[s] = self.streamed(s, key, channels, loop, *self.cached(key)[:2]); self.count('streamed from its own pack')
+                break
         for s, job, why in ready:
             if job is None: self.plan[s] = self.silence(s, why); continue
             key, channels, loop, _ = job

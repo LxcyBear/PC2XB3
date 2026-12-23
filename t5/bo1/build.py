@@ -387,10 +387,10 @@ class Build:
         """Halve the largest images that stay in memory while they take more than stock maps' do."""
         tex = self.textures
         for limit in (512, 256):
-            if sum(n for n, side, levels in tex.resident.values()) <= RESIDENT_IMAGES: return
+            if sum(n for n, side, smaller in tex.resident.values()) <= RESIDENT_IMAGES: return
             before, tex.max_size = tex.max_size, limit
-            for s, (n, side, levels) in list(tex.resident.items()):
-                if side > limit and levels > 1:
+            for s, (n, side, smaller) in list(tex.resident.items()):
+                if side > limit and smaller:
                     self.enc.memo[s] = tex.image(s); self.log[f'images in memory reduced to {limit}'] += 1
             tex.max_size = before
 

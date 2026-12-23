@@ -248,6 +248,18 @@ class BlackOps(unittest.TestCase):
         b.keep_script('maps/_a.gsc', script_text(raw('maps/_a.gsc', b'// same\r\nmain()\r\n{\r\n}\0', '<'), '<')); self.assertEqual(b.own_scripts, {})
         b.keep_script('maps/_A.gsc', b'main()\n{\n\tb();\n}\0'); self.assertEqual(b.own_scripts, {'maps/_a.gsc': b'main()\n{\nb();\n}\n'})
 
+    def test_added_levels(self):
+        from bo1.textures import add_levels, BLOCKS, COMPRESSED, DXN
+        one = lambda v: bytes([v, v]) + bytes(6)         # a block of one value of an alpha, red or green channel
+        color = bytes.fromhex('00f800f800000000')        # a red block
+        for fmt in COMPRESSED:
+            size = BLOCKS[fmt][1]; block = one(200) + one(40) if fmt == DXN else (b'\xff' * 8 + color)[-size:]
+            levels, data = add_levels(128, 64, fmt, block * (32 * 16))
+            self.assertEqual((levels, len(data) // size), (8, 512 + 128 + 32 + 8 + 2 + 1 + 1 + 1))
+            half = data[512 * size:][:size]
+            if fmt == DXN: self.assertEqual((half[0], half[8]), (200, 40))
+            else: self.assertEqual(half[-8:-6], color[:2])
+
     def test_simpler_shaders(self):
         from bo1.build import simpler
         self.assertEqual(simpler('mc_l_sm_b0c0d0n0s0_hero')[:2], ['mc_l_sm_b0c0n0s0_hero', 'mc_l_sm_b0c0d0n0_hero'])
