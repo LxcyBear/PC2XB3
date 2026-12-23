@@ -10,6 +10,8 @@ one. Assets a base zone (one the game loads before every map, such as common_zom
 references too, as the stock maps do: a second definition of a loaded asset hangs the console's load.
 Everything else is converted. The output is a decoded zone: T5Zone encode turns it into a fastfile.
 """
+import itertools
+import re
 import argparse
 import os
 import struct
@@ -43,7 +45,12 @@ TECHSET_STANDINS = {
     'l_sm_r0c0n0_t1c1n1s1': 'l_sm_r0c0n0s0_t1c1n1s1',
     'wc_l_r0c0': 'wc_l_sm_r0c0',
     'wc_l_sm_b0c0n0s0sc0x0': 'wc_l_sm_b0c0n0s0x0',
+    'mc_sw4_3d_unlit_flicker_alpha': 'mc_unlit_blend',      # glowing gun sights, which then glow steadily
+    'wc_effect': 'wc_unlit_blend',
 }
+# A stand-in finds its textures by the hash of their names. (PC technique set, hash) -> (hash, first letter) of its own.
+COLOR_MAP = 0xa0ab1041, ord('c')
+TEXTURE_STANDINS = {('mc_sw4_3d_unlit_flicker_alpha', 0x25d709f9): COLOR_MAP}
 # Images whose pixels exist nowhere on this machine (the map author's own tool textures and texture combinations):
 # the nearest stock console image. Stock images stream from the disc's images.pak or carry their own pixels.
 IMAGE_STANDINS = {
@@ -54,6 +61,20 @@ IMAGE_STANDINS = {
     '~-gblockout_asphalt_test_c': '~-gblockout_metal_test_c',
     '~-gblockout_wood_test_c': '~-gblockout_metal_test_c',
 }
+
+
+def simpler(name):
+    """Technique sets to use for a lit one that no stock zone has: the same with fewer of its detail (d), extra (x), specular
+    colour (sc), specular (s) and normal (n) maps, fewest left out first, then blended (b) for added (a). A material has all
+    the textures these need."""
+    m = re.fullmatch(r'((?:mc_|wc_)?l_(?:[a-z]+_)?)([rabt]0c0)((?:d0|n0|sc0|s0|x0)+)?((?:_[a-z]+)?)', name)
+    if not m: return []
+    head, base, maps, tail = m[1], m[2], re.findall('d0|n0|sc0|s0|x0', m[3] or ''), m[4]
+    order = ['d0', 'x0', 'sc0', 's0', 'n0']; out = []
+    for left_out in range(len(maps) + 1):
+        for gone in itertools.combinations([k for k in order if k in maps], left_out):
+            for kind in (base, 'b0c0') if base == 'a0c0' else (base,): out.append(head + kind + ''.join(k for k in maps if k not in gone) + tail)
+    return out[1:]
 
 
 def asset_refs(a):
@@ -165,6 +186,7 @@ class Build:
                 for s in Zone(*self.shaders.pop(0)).assets:
                     if s.kind == TECHSET: self.stock_by_name.setdefault((TECHSET, s.name.lower()), s)
                 out = find()
+            if out is None: out = next((s for n in simpler(name) if (s := self.stock_asset(TECHSET, n))), None)
             require(out is not None, ('no stock technique set', a.name))
             self.log['techset from stock' if out.name.lstrip(',') == name else 'techset stand-in'] += 1
         elif a.kind in self.from_stock and (s := self.stock_asset(a.kind, a.name)):
@@ -298,6 +320,13 @@ class Build:
                         self.stock_asset(full.kind, full.name[1:]) or full
                     require(not full.external, ('technique set definition not found', ts.name))
                 absent = self.techset_absent(s, full)
+                table = next((r.target for r in s.refs if r.at == 180), None)
+                if table is not None and table.data is not None and any(n == ts.name for n, _ in TEXTURE_STANDINS):
+                    e = enc.encode(table); rows = bytearray(e.data)
+                    for at in range(0, len(rows), 16):
+                        new = TEXTURE_STANDINS.get((ts.name, struct.unpack_from('>I', rows, at)[0]))
+                        if new: struct.pack_into('>IB', rows, at, *new)
+                    enc.overrides[table] = replace(e, data=bytes(rows))
             return orig_material(s, absent)
         enc.material = material
         seen = set()

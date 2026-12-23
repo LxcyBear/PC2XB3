@@ -35,8 +35,8 @@ DLC = {'zombie_moon.ff': 'img_dlc5.pak', **{f'zombie_cod5_{n}.ff': 'img_dlc1.pak
 ENCODER = 'bo1-encoder.exe'         # made from the SDK by setup: World at War's stream encoder with 8 KB blocks
 NO_SOUND = ("warning: without the Xbox 360 SDK, the map authors' own sounds are silent. Stock sounds still work. "
             'Run setup again with --sdk to include them')
-# Unpacked size in MB of the largest map's PC fast files that has run, in Xenia (Derberg).
-PROVEN = 172
+# Unpacked size in MB of the largest map's PC fast files that has run, in Xenia (The Pickle Tower).
+PROVEN = 176
 # The memory in MB the game sets aside for a converted map. 135 has loaded in Xenia, and 141 ran out of memory.
 MEMORY = 135
 

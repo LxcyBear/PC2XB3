@@ -234,6 +234,12 @@ class BlackOps(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             (Path(d)/'map.arena').write_text(text); self.assertEqual(pc2xb3.arena_title(Path(d), 'zombie_x'), 'The Best Map')
 
+    def test_simpler_shaders(self):
+        from bo1.build import simpler
+        self.assertEqual(simpler('mc_l_sm_b0c0d0n0s0_hero')[:2], ['mc_l_sm_b0c0n0s0_hero', 'mc_l_sm_b0c0d0n0_hero'])
+        self.assertEqual(simpler('mc_l_sm_a0c0'), ['mc_l_sm_b0c0'])
+        self.assertEqual(simpler('l_sm_r0c0n0_b1c1'), []); self.assertEqual(simpler('wc_effect'), [])
+
     def test_title_from_the_map_files(self):
         with tempfile.TemporaryDirectory() as d:
             f = Path(d)/'zombie_x.ff'; (Path(d)/'mod.arena').write_text('{\n\tmap\t"zombie_x"\n\tlongname\t"MOD_LEVEL_X_CAPS"\n}')
