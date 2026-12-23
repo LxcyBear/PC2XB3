@@ -23,7 +23,7 @@ from .graph import Zone, Asset, KINDS, Ref, Span, require, key
 from .convert import Encoder
 from .writer import Writer
 from .fields import flat
-from .textures import ImagePack, TextureSource
+from .textures import ImagePack, PackedImages, TextureSource
 from .sounds import SoundSource, pack_file
 from .iwi import decode
 
@@ -368,6 +368,7 @@ def main(argv):
     p.add_argument('--iwd', action='append', default=[])
     p.add_argument('--images', action='append', default=[])
     p.add_argument('--game')
+    p.add_argument('--extra-images', nargs=3, action='append', default=[], metavar=('ZONE', 'LAYOUT', 'PACK'), help='a downloadable console map, for images the PC files lack')
     p.add_argument('--encoder', help='XMA2 stream encoder, made from the Xbox 360 SDK. Without it the map\'s own sounds are silent')
     p.add_argument('--audio-cache', default='.cache/bo1/audio', help='folder for encoded sounds')
     p.add_argument('--summary', help='file for a few lines about what could not be converted')
@@ -377,6 +378,7 @@ def main(argv):
     stock = [Zone(z, js) for z, js in a.stock]
     base = [Zone(z, js) for z, js in a.base]
     tex = TextureSource(archives=a.iwd, loose=a.images, game=a.game, max_size=a.max_image)
+    tex.extra = [PackedImages(*x) for x in a.extra_images]
     loose = []
     for path in a.iwd:
         with zipfile.ZipFile(path) as z:
@@ -408,6 +410,7 @@ def main(argv):
             lines.append(f"warning: {len(silent)} of the map's own sounds are silent, because the Xbox 360 SDK's encoder is not there")
         elif silent:
             lines.append(f'{len(silent)} sounds could not be converted and are silent: ' + ', '.join(f'{n} ({w})' for n, w in silent[:3]) + (' and more' if len(silent) > 3 else ''))
+        if tex.copied: lines.append(f'{len(tex.copied)} pictures came from the downloadable maps')
         if tex.missing:
             lines.append(f'{len(tex.missing)} pictures were not found and are left plain: '
                          + ', '.join(n for n, _ in tex.missing[:4]) + (' and more' if len(tex.missing) > 4 else ''))

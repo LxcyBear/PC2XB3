@@ -26,7 +26,11 @@ CREDIT = 'Converted Using PC2XB3 made by Lxcy'      # as in tools/source-driven/
 FOLDERS = (('pc', 'PC Black Ops', 'The folder with BlackOps.exe, main and zone'),
            ('xbox', 'Xbox 360 Black Ops', 'The extracted game: default.xex, common_zombie.ff and so on'),
            ('key', 'Zone key file', 'A text file with the 64 character key that Xbox 360 Black Ops fast files are locked with'),
+           ('dlc', 'Rezurrection (optional)', 'The extracted Xbox 360 download, with zombie_moon.ff and so on: pictures of the newer perks'),
            ('sdk', 'Xbox 360 SDK (optional)', "Needed for the map authors' own sounds"))
+# The Rezurrection download: Moon has the pictures of PhD Flopper, Stamin-Up, Deadshot and Mule Kick, and the World at War
+# maps have others that custom maps use. Each with the image pack its pictures are in.
+DLC = {'zombie_moon.ff': 'img_dlc5.pak', **{f'zombie_cod5_{n}.ff': 'img_dlc1.pak' for n in ('asylum', 'factory', 'sumpf', 'prototype')}}
 ENCODER = 'bo1-encoder.exe'         # made from the SDK by setup: World at War's stream encoder with 8 KB blocks
 NO_SOUND = ("warning: without the Xbox 360 SDK, the map authors' own sounds are silent. Stock sounds still work. "
             'Run setup again with --sdk to include them')
@@ -82,6 +86,10 @@ def prerequisites(paths):
     yield 'Xbox 360 Black Ops', 'MISSING' if bad else 'OK', bad or str(xbox)
     bad = 'file not chosen' if not key else '' if read_key(key) else 'the file must hold the 64 character key and nothing else'
     yield 'Zone key', 'MISSING' if bad else 'OK', bad
+    dlc = paths.get('dlc')
+    if dlc and (bad := missing_files(dlc, [*DLC, *dict.fromkeys(DLC.values())])): yield 'Rezurrection', 'MISSING', bad
+    elif dlc: yield 'Rezurrection', 'OK', str(dlc)
+    else: yield 'Rezurrection', 'WARNING', 'not chosen, so perks and other things from the downloadable maps have plain pictures'
     sdk = paths.get('sdk')
     if (AUDIO/ENCODER).is_file(): yield 'Sound encoder', 'OK', ''
     elif sdk and has_encoder(sdk): yield 'Xbox 360 SDK', 'OK', str(sdk)
@@ -89,6 +97,7 @@ def prerequisites(paths):
     used = settings() if CONFIG.exists() else {}
     if not used: bad = 'not done yet'
     elif any(paths.get(k) and os.path.normcase(paths[k]) != os.path.normcase(v) for k, v in used.items()): bad = 'the folders have changed since the last setup'
+    elif os.path.normcase(dlc or '') != os.path.normcase(used.get('dlc', '')): bad = 'the Rezurrection folder has changed since the last setup'
     elif unbuilt() or not all((used['xbox']/(n + '.ff')).is_file() and all(p.is_file() for p in stock_files(used['xbox']/(n + '.ff'))) for n in BASE + STOCK + SHADERS): bad = 'not complete'
     else: bad = ''
     yield 'Setup', 'MISSING' if bad else 'OK', bad
@@ -138,6 +147,7 @@ def use_key(paths):
 
 def setup(args):
     paths = dict(pc=args.pc.resolve(), xbox=args.xbox.resolve(), key=args.key.resolve())
+    if args.dlc: paths['dlc'] = args.dlc.resolve()
     missing = [f'{name}: {detail}' for name, state, detail in prerequisites(paths) if state == 'MISSING' and name != 'Setup']
     if missing: stop('missing:\n  ' + '\n  '.join(missing))
     use_key(paths)
@@ -149,7 +159,7 @@ def setup(args):
         script(ROOT/'tools/oat-xenon/xma/build_encoder.py', sdk.resolve(), AUDIO/ENCODER, '--stream', '--block-kb', '8', quiet=True)
     elif not (AUDIO/ENCODER).exists(): print(NO_SOUND)
     print('reading the stock game files', flush=True)
-    files = [paths['xbox']/(n + '.ff') for n in BASE + STOCK + SHADERS]
+    files = [paths['xbox']/(n + '.ff') for n in BASE + STOCK + SHADERS] + ([paths['dlc']/n for n in DLC] if args.dlc else [])
     with ThreadPoolExecutor(3) as pool:
         for f, _ in zip(files, pool.map(read_stock, files)): print('  ' + f.stem, flush=True)
     CONFIG.write_text(json.dumps({k: str(v) for k, v in paths.items()}, indent=1) + '\n', 'utf8')
@@ -212,6 +222,8 @@ def convert_one(args, source):
     work = CACHE/'maps'/name; work.mkdir(parents=True, exist_ok=True); zone = work/(name + '.zone')
     options = [x for pair in pc for x in ('--pc', *pair)]
     for i, pair in enumerate(zones): options += ['--base' if i < len(BASE) else '--stock' if i < len(BASE + STOCK) else '--shaders', *pair]
+    if 'dlc' in paths:
+        for n, pack in DLC.items(): options += ['--extra-images', *read_stock(paths['dlc']/n), paths['dlc']/pack]
     # Like the game, a later archive's files win over an earlier one's.
     for archive in sorted(folder.glob('*.iwd'), reverse=True): options += ['--iwd', archive]
     script(T5/'convert_zone.py', zone, name, *options, '--images', folder, '--game', paths['pc']/'main', *(['--encoder', AUDIO/ENCODER] if (AUDIO/ENCODER).is_file() else []), '--audio-cache', CACHE/'audio', '--summary', work/'summary.txt', quiet=True)
@@ -239,6 +251,7 @@ def add_commands(sub):
     s.add_argument('--pc', type=Path, required=True, help='PC game folder with main/ and zone/')
     s.add_argument('--xbox', type=Path, required=True, help='extracted Xbox 360 game folder with the .ff files')
     s.add_argument('--key', type=Path, required=True, help='text file with the 64 character key of the Xbox 360 fast files')
+    s.add_argument('--dlc', type=Path, help='folder of the extracted Xbox 360 Rezurrection download, for pictures of the newer perks')
     s.add_argument('--sdk', type=Path, help="Xbox 360 SDK folder, for the map authors' own sounds. Found by itself when installed")
     sub.add_parser('check', help='check that everything is in place').set_defaults(go=check)
     l = sub.add_parser('list', help='list the maps in a folder'); l.set_defaults(go=list_maps); l.add_argument('folder', type=Path)

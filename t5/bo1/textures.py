@@ -13,7 +13,7 @@ import zipfile
 import zlib
 from dataclasses import replace
 from pathlib import Path
-from .graph import Ref, Span, require
+from .graph import KINDS, Ref, Span, Zone, require
 from .iwi import decode, from_load_def, placeholder, ARGB, XRGB, L8, DXT1, DXT3, DXT5, DXN, R5G6B5, G16R16
 
 # (block edge, bytes a block) of the linear levels the encoder takes
@@ -88,10 +88,10 @@ def split(w, h, levels, fmt):
 
 class ImagePack:
     """The pack a map's streamed images are read from: a header, the sector each entry starts at, the sectors each
-    has (the top bit would mean compressed), then the entries. The smallest sizes come first, as in the stock packs."""
+    has (the top bit means compressed), then the entries. The smallest sizes come first, as in the stock packs."""
     def __init__(self, path):
         self.path = Path(path); self.temp = self.path.with_name(self.path.name + '.part'); self.file = None
-        self.entries, self.first, self.known = [], [], {}       # (in first, offset, size)
+        self.entries, self.first, self.known = [], [], {}       # (in first, offset, size, compressed)
         self.at = 0
 
     def add(self, pixels, parts):
@@ -101,8 +101,19 @@ class ImagePack:
         if self.file is None: self.file = self.temp.open('wb')
         number = self.known[name] = len(self.entries); at = 0
         for n in parts:
-            self.file.write(pixels[at:at+n*PAGE]); self.entries.append((False, self.at, n*PAGE)); self.at += n*PAGE; at += n*PAGE
-        self.first.append(pixels[at:]); self.entries.append((True, len(self.first) - 1, len(pixels) - at))
+            self.file.write(pixels[at:at+n*PAGE]); self.entries.append((False, self.at, n*PAGE, False)); self.at += n*PAGE; at += n*PAGE
+        self.first.append(pixels[at:]); self.entries.append((True, len(self.first) - 1, len(pixels) - at, False))
+        return number
+
+    def copy(self, parts):
+        """Store the parts of another pack's image, (bytes, compressed) and largest first, as they are."""
+        name = hashlib.sha256(b''.join(b for b, _ in parts)).digest()
+        if name in self.known: return self.known[name]
+        if self.file is None: self.file = self.temp.open('wb')
+        number = self.known[name] = len(self.entries)
+        for b, compressed in parts[:-1]:
+            self.file.write(b); self.entries.append((False, self.at, len(b), compressed)); self.at += len(b)
+        self.first.append(parts[-1][0]); self.entries.append((True, len(self.first) - 1, len(parts[-1][0]), parts[-1][1]))
         return number
 
     def close(self, keep=True):
@@ -114,8 +125,8 @@ class ImagePack:
             start = (28 + 6 * len(self.entries) + SECTOR - 1) // SECTOR
             small, at = [], start
             for b in self.first: small.append(at); at += len(b) // SECTOR
-            sectors = [small[o] if first else at + o // SECTOR for first, o, n in self.entries]
-            counts = [n // SECTOR for first, o, n in self.entries]
+            sectors = [small[o] if first else at + o // SECTOR for first, o, n, _ in self.entries]
+            counts = [n // SECTOR | compressed << 15 for first, o, n, compressed in self.entries]
             stamp = zlib.crc32(b''.join(self.known))
             # The third word is 2 to 41 in the stock image packs, and nothing is known to read it.
             head = struct.pack(f'>7I{len(sectors)}I{len(counts)}H', 0x70616b32, stamp, 2, len(sectors), SECTOR, start*SECTOR, 1, *sectors, *counts)
@@ -124,6 +135,28 @@ class ImagePack:
                 for b in self.first: f.write(b)
                 shutil.copyfileobj(big, f, 1 << 22)
         self.temp.unlink()
+
+
+class PackedImages:
+    """The images of a downloadable map: its console zone (zone, layout), and the pack that its streamed images are in.
+    They are copied as they are, so the compressed ones stay compressed. Nothing is read before the first request."""
+    def __init__(self, zone, layout, pack):
+        self.source, self.path, self.images = (zone, layout), Path(pack), None
+
+    def find(self, name):
+        if self.images is None:
+            image = KINDS.index('image')
+            self.images = {a.name.lower(): a.header for a in Zone(*self.source).assets if a.kind == image and not a.external}
+            with self.path.open('rb') as f:
+                n = struct.unpack('>7I', f.read(28))[3]
+                self.starts, self.counts = struct.unpack(f'>{n}I', f.read(4*n)), struct.unpack(f'>{n}H', f.read(2*n))
+        return self.images.get(name.lower())
+
+    def part(self, number):
+        with self.path.open('rb') as f:
+            f.seek(self.starts[number] * SECTOR); b = f.read((self.counts[number] & 0x7fff) * SECTOR)
+        require(len(b) == (self.counts[number] & 0x7fff) * SECTOR, 'the image pack is cut short')
+        return b, self.counts[number] >> 15
 
 
 class TextureSource:
@@ -146,6 +179,7 @@ class TextureSource:
         self.proc = None
         self.missing = []
         self.pack = None             # an ImagePack for images that are streamed
+        self.extra, self.copied = [], []        # PackedImages for images the PC files lack, and the names taken from them
         self.streamed = set()        # names of the images that may be
         self.resident = {}           # record of an image kept in memory -> (its pixel bytes, largest side, levels)
         self.used = {}               # (w, h, format, levels, cube) -> bytes the console needs of such an image
@@ -186,6 +220,20 @@ class TextureSource:
         if self.proc:
             self.proc.stdin.write(bytes(4)); self.proc.stdin.close(); self.proc.wait(); self.proc = None
 
+    def copy(self, s, extra, found):
+        """The console's own record of an image, under the name of the PC record s, with its pixels."""
+        x = bytearray(found.data); names = [replace(r, at=148) for r in s.refs if r.at == 44]
+        pixels = next((r.target for r in found.refs if r.at == 72 and r.target.data is not None), None)
+        if pixels is not None:
+            data = bytes(pixels.data); self.resident[s] = len(data), max(struct.unpack_from('>2H', x, 60)), 1
+            return replace(s, data=bytes(x), size=156, width=156, refs=[*names, Ref(72, Span('unsigned char', PIXEL_BLOCK, PIXEL_ALIGN, len(data), 1, len(data), data))])
+        entries = [struct.unpack_from('>I', x, 92 + 12*i)[0] for i in range(x[144])]          # smallest first
+        if not entries or self.pack is None: return None
+        if entries[0] >> 24 == MAP_PACK:       # else it is in a pack that is always open
+            first = self.pack.copy([extra.part(e & 0xffffff) for e in reversed(entries)])
+            for i in range(len(entries)): struct.pack_into('>I', x, 92 + 12*i, MAP_PACK << 24 | first + len(entries) - 1 - i)
+        return replace(s, data=bytes(x), size=156, width=156, refs=names)
+
     def image(self, s):
         """The Xbox GfxImage for the PC record s. Images with no pixels anywhere get a placeholder (self.missing)."""
         b = bytes(s.data)
@@ -204,6 +252,9 @@ class TextureSource:
                 if blob is None: raise LookupError('no file')
                 w, h, fmt, levels, cube, linear = decode(blob, b[5])
             except (LookupError, ValueError, AssertionError) as e:
+                for extra in self.extra:
+                    if (found := extra.find(name)) and (out := self.copy(s, extra, found)):
+                        self.copied.append(name); return out
                 self.missing.append((name, str(e)))
                 w, h, fmt, levels, cube, linear = placeholder(name)
         stream = self.pack is not None and name.lower() in self.streamed and not cube

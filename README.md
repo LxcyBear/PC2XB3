@@ -50,7 +50,7 @@ Pick **Black Ops** when PC2XB3 starts, choose the two folders and the key file, 
 
 - A map's own sounds need the Xbox 360 SDK's encoder, as for World at War. Without it they are silent, and stock sounds still play
 - Every map has Kino der Toten's loading screen
-- Pictures from the downloadable maps, such as those of PhD Flopper, Stamin-Up and Deadshot, are left plain
+- PhD Flopper, Stamin-Up, Deadshot, Mule Kick and things from the World at War maps get their pictures from your own Xbox 360 copy of the Rezurrection download. Extract it to a folder and choose that under **Rezurrection (optional)**, or pass `--dlc` to setup. Without it they are left plain
 - Large maps keep their pictures and long sounds in `.pak` files next to the map and stream them, so copy the whole folder. Maps larger than any tested so far get a yellow warning
 
 ## Command line

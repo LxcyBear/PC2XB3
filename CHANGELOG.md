@@ -3,7 +3,7 @@
 ## Unreleased
 
 - PC2XB3 starts by asking which game your maps are from: **World at War** or **Black Ops**. Each has its own menu, folders and settings, and **Change Game** goes back
-- Black Ops zombie maps can be converted, for CoD Xe's Black Ops module. A map's own sounds need the Xbox 360 SDK, as for World at War. Large maps fit by streaming their pictures and long sounds from disc. This is new: it has only been tested in Xenia, and the loading screen is Kino der Toten's
+- Black Ops zombie maps can be converted, for CoD Xe's Black Ops module. A map's own sounds need the Xbox 360 SDK, as for World at War. Large maps fit by streaming their pictures and long sounds from disc. Perks and other things from the downloadable maps get their pictures from your own copy of Rezurrection, if you have it. This is new: it has only been tested in Xenia, and the loading screen is Kino der Toten's
 - `pc2xb3-cli bo1 setup`, `check`, `list` and `convert` do the same on the command line
 
 ## 0.1.0-beta.5

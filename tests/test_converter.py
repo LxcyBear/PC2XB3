@@ -197,6 +197,21 @@ class BlackOps(unittest.TestCase):
         read = lambda i: b[h[7+i]*2048:][:h[11+i]*2048]
         self.assertEqual([read(i) for i in range(4)], [big, small, big, big])
 
+    def test_compressed_images_are_copied_as_they_are(self):
+        from bo1 import textures
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d); other = textures.ImagePack(d/'dlc.pak'); other.add(b'x' * 8192, [1])
+            self.assertEqual(other.copy([(b'L' * 2048, 1), (b'S' * 6144, 0)]), 2); other.close()
+            source = textures.TextureSource(); source.pack = textures.ImagePack(d/'m.pak'); source.pack.add(b'y' * 4096, [])
+            extra = textures.PackedImages(None, None, d/'dlc.pak'); source.extra = [extra]
+            with (d/'dlc.pak').open('rb') as f: h = struct.unpack('>7I4I4H', f.read(52))
+            extra.starts, extra.counts = h[7:11], h[11:]
+            x = bytearray(156); x[144] = 2; struct.pack_into('>I', x, 92, 3 << 24 | 3); struct.pack_into('>I', x, 104, 3 << 24 | 2)
+            out = source.copy(Span('GfxImage', 0, 4, 1, 52, 52, bytes(52)), extra, Span('GfxImage', 0, 4, 1, 156, 156, bytes(x)))
+            self.assertEqual([struct.unpack_from('>I', out.data, at)[0] for at in (92, 104)], [3 << 24 | 2, 3 << 24 | 1])
+            source.pack.close(); b = (d/'m.pak').read_bytes(); h = struct.unpack_from('>7I3I3H', b)
+            self.assertEqual(h[10:], (2, 0x8001, 3)); self.assertEqual([b[s*2048:s*2048+1] for s in h[7:10]], [b'y', b'L', b'S'])
+
     def test_sound_pack(self):
         from bo1 import sounds
         a, b = b'a' * 4096, b'b' * 2048
@@ -229,7 +244,7 @@ class Window(unittest.TestCase):
         finally: gui.App.look_for_update = look
         try:
             app.withdraw(); self.assertIsNone(app.menu); menus = []
-            for game, folders in zip(gui.GAMES, ({'pc', 'xbox', 'codxe_patch', 'sdk'}, {'pc', 'xbox', 'key', 'sdk'})):
+            for game, folders in zip(gui.GAMES, ({'pc', 'xbox', 'codxe_patch', 'sdk'}, {'pc', 'xbox', 'key', 'dlc', 'sdk'})):
                 app.open(game); app.update_idletasks(); menus.append(app.menu)
                 self.assertEqual((app.menu.game, set(app.menu.paths)), (game, folders))
                 self.assertLessEqual(app.menu.go.winfo_rooty() + app.menu.go.winfo_reqheight(), app.winfo_rooty() + app.winfo_height())

@@ -6,7 +6,7 @@ Conversion of PC **Call of Duty: Black Ops** custom zombie maps to the Xbox 360,
 - `schema` has the layout observers for PC (`T5`) and Xbox 360 (`T5Xenon`) zones. `schema/prebuilt` has them compiled
 - `bo1` converts the assets and writes the zone. `convert_zone.py` runs it
 
-Not done yet: loading screens, preview pictures and the pictures of the downloadable perks. Nothing has been tested on a real console.
+Not done yet: loading screens and preview pictures. Nothing has been tested on a real console.
 
 ## T5Zone
 
