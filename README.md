@@ -49,7 +49,7 @@ You need your own PC copy, your own Xbox 360 copy extracted to a folder, CoD Xe 
 Pick **Black Ops** when PC2XB3 starts, choose the two folders and the key file, and press **Configure Tool**. Then add and convert maps as for World at War. Finished maps are in `output/Black Ops`. Copy a map's folder into the `usermaps` folder of CoD Xe's Black Ops folder (`_codxe/games/t5/usermaps/` on the Xbox 360, `plugins/41560855/_codxe/usermaps/` in Xenia). The map appears under **Custom Maps** in the zombies map list.
 
 - A map's own sounds need the Xbox 360 SDK's encoder, as for World at War. Without it they are silent, and stock sounds still play
-- Every map has Kino der Toten's loading screen
+- A map's own loading movie is used when it is no heavier than the game's: 1280x720, 30 frames a second and 1.3 MB a second. A heavier one becomes a still picture, as does the author's preview picture when there is no movie. Maps with neither have Kino der Toten's. `--preview IMAGE` sets your own
 - PhD Flopper, Stamin-Up, Deadshot, Mule Kick and things from the World at War maps get their pictures from your own Xbox 360 copy of the Rezurrection download. Extract it to a folder and choose that under **Rezurrection (optional)**, or pass `--dlc` to setup. Without it they are left plain
 - Large maps keep their pictures and long sounds in `.pak` files next to the map and stream them, so copy the whole folder. Maps larger than any tested so far get a yellow warning
 

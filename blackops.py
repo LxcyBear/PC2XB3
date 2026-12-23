@@ -20,7 +20,8 @@ OBSERVERS = T5/'schema/prebuilt'
 BASE = ('common_zombie', 'code_post_gfx')
 STOCK = ('zombie_pentagon', 'zombie_theater', 'flashpoint', 'mp_duga')
 SHADERS = ('mp_hanoi', 'mp_crisis', 'common_mp', 'mp_radiation', 'int_escape')      # opened for a map with shaders the others lack
-# The console plays <map>_load.bik while a map loads and waits forever without one. PC videos stall it.
+# The console plays <map>_load.bik while a map loads and waits forever without one. This one is for maps with
+# no movie or picture of their own.
 LOADING = 'zombie_theater_load.bik'
 CREDIT = 'Converted Using PC2XB3 made by Lxcy'      # as in tools/source-driven/map_listing.py
 FOLDERS = (('pc', 'PC Black Ops', 'The folder with BlackOps.exe, main and zone'),
@@ -236,7 +237,7 @@ def convert_one(args, source):
     for pack in (f'{name}.pak', f'{name}_snd.all.pak', f'{name}_snd.english.pak'):       # its streamed pictures and sounds
         if (work/pack).is_file(): shutil.move(work/pack, out/pack)
         else: (out/pack).unlink(missing_ok=True)      # of an earlier conversion
-    shutil.copy2(paths['xbox']/LOADING, out/(name + '_load.bik'))
+    script(T5/'loading.py', folder, name, out, '--stock', paths['xbox']/LOADING, *(['--image', args.preview.resolve()] if args.preview else []), quiet=True)
     text = f'{args.description.strip()} {CREDIT}'.strip()
     (out/'map.arena').write_text(arena(name, dict(longname=title, author=args.author, revision=args.map_version, description=text)), 'utf8')
     print(f'Copy the folder {name} into the usermaps folder of CoD Xe\'s Black Ops folder')
@@ -257,6 +258,7 @@ def add_commands(sub):
     l = sub.add_parser('list', help='list the maps in a folder'); l.set_defaults(go=list_maps); l.add_argument('folder', type=Path)
     c = sub.add_parser('convert', help='convert one or more maps'); c.set_defaults(go=convert)
     c.add_argument('map', type=Path, nargs='+', help="a mod folder, a folder of mod folders, or a map's main .ff")
+    c.add_argument('--preview', type=Path, help="picture for the map list and the loading screen, instead of the author's own")
     c.add_argument('--title'); c.add_argument('--author', default=''); c.add_argument('--map-version', default=''); c.add_argument('--description', default='')
     c.add_argument('--allow-too-large', action='store_true', help='also convert maps that are too large for a real console')
     c.add_argument('--out', type=Path, default=OUTPUT)

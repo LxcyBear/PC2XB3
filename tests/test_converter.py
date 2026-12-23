@@ -1,5 +1,5 @@
 """Checks that need no game files. Run: python3 -m unittest discover tests"""
-import io, struct, sys, tempfile, unittest
+import importlib.util, io, struct, sys, tempfile, unittest
 from types import SimpleNamespace
 from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
@@ -233,6 +233,37 @@ class BlackOps(unittest.TestCase):
         self.assertIn('longname\t\t"The Best Map"', text); self.assertNotIn('author', text)
         with tempfile.TemporaryDirectory() as d:
             (Path(d)/'map.arena').write_text(text); self.assertEqual(pc2xb3.arena_title(Path(d), 'zombie_x'), 'The Best Map')
+
+
+class BlackOpsLoading(unittest.TestCase):
+    def setUp(self):
+        spec = importlib.util.spec_from_file_location('bo1_loading', pc2xb3.ROOT/'t5/loading.py')
+        self.m = importlib.util.module_from_spec(spec); spec.loader.exec_module(self.m)
+        self.folder = tempfile.TemporaryDirectory(); self.addCleanup(self.folder.cleanup); self.d = Path(self.folder.name)
+        self.stock = self.d/'stock.bik'; self.stock.write_bytes(b'stock')
+
+    def head(self, width=1280, height=720, rate=30, size=10**6, frames=300):
+        return struct.pack('<4s10I', b'BIKi', size, frames, 0, frames, width, height, rate, 1, 0, 0)
+
+    def test_only_movies_the_console_keeps_up_with(self):
+        self.assertTrue(self.m.plays(self.head()))
+        for heavy in (dict(width=1920, height=1080), dict(rate=60), dict(size=10**8), dict(frames=0)): self.assertFalse(self.m.plays(self.head(**heavy)), heavy)
+        self.assertFalse(self.m.plays(b'')); self.assertFalse(self.m.plays(b'BIKf' + self.head()[4:]))
+
+    def test_movie_then_picture_then_stock(self):
+        self.assertEqual(self.m.make(self.d, 'zombie_x', self.stock)[:2], (b'stock', None))
+        colour = lambda image: image.resize((1, 1)).getpixel((0, 0))
+        (self.d/'images').mkdir(); iwi = struct.pack('<3s3B3H4x8I', b'IWi', 13, 1, 2, 8, 8, 1, *[48+256]*8) + bytes((40, 80, 200, 255))*64
+        (self.d/'images/preview_zombie_x.iwi').write_bytes(iwi)
+        movie, image, _ = self.m.make(self.d, 'zombie_x', self.stock)
+        self.assertEqual((movie[:4], colour(image)), (b'BIKi', (200, 80, 40)))
+        (self.d/'Video').mkdir(); (self.d/'Video/Zombie_X_load.bik').write_bytes(self.head())
+        self.assertEqual(self.m.make(self.d, 'zombie_x', self.stock)[0], self.head())
+        heavy = self.m.still(Image.new('RGB', (1280, 720), (10, 200, 10))); heavy = heavy[:28] + struct.pack('<I', 60) + heavy[32:]
+        (self.d/'Video/Zombie_X_load.bik').write_bytes(heavy)
+        movie, image, _ = self.m.make(self.d, 'zombie_x', self.stock)
+        self.assertTrue(self.m.plays(movie)); self.assertEqual(colour(image), (200, 80, 40))
+        dds = self.m.preview(image); self.assertEqual((dds[:4], dds[84:88], len(dds)), (b'DDS ', b'DXT1', 128 + 512*256))
 
 
 class Window(unittest.TestCase):
