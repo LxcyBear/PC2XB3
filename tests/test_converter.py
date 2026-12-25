@@ -375,6 +375,14 @@ class BlackOpsLoading(unittest.TestCase):
         for heavy in (dict(width=1920, height=1080), dict(rate=60), dict(size=10**8), dict(frames=0)): self.assertFalse(self.m.plays(self.head(**heavy)), heavy)
         self.assertFalse(self.m.plays(b'')); self.assertFalse(self.m.plays(b'BIKf' + self.head()[4:]))
 
+    def test_long_movies_are_cut(self):
+        def movie(count, rate=2):
+            body = [bytes([n])*(n+1)*2 for n in range(count)]; at = 44 + 12 + 4*(count+1); table = []
+            for b in body: table.append(at | (not table)); at += len(b)
+            return struct.pack('<4s10I', b'BIKi', at-8, count, max(map(len, body)), count, 1280, 720, rate, 1, 0, 1) + b'soundtrack!!' + struct.pack(f'<{count+1}I', *table, at) + b''.join(body)
+        self.assertEqual(self.m.shorten(movie(90)), movie(60))
+        for n in (60, 10): self.assertEqual(self.m.shorten(movie(n)), movie(n))
+
     def test_movie_then_picture_then_stock(self):
         self.assertEqual(self.m.make(self.d, 'zombie_x', self.stock)[:2], (b'stock', None))
         colour = lambda image: image.resize((1, 1)).getpixel((0, 0))
