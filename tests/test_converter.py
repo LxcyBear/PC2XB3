@@ -117,7 +117,7 @@ class Prerequisites(unittest.TestCase):
             for n in pc2xb3.XBOX_FILES:
                 if n != 'nazi_zombie_sumpf': (d/(n + '.ff')).touch()
             bad, fix = pc2xb3.xbox_game(d)
-            self.assertEqual(bad, f'not found in {d}: nazi_zombie_sumpf.ff'); self.assertIn('Map Packs', fix); self.assertNotIn('extracted completely', fix)
+            self.assertEqual(bad, f'not found in {d}: nazi_zombie_sumpf.ff'); self.assertIn('Map Pack 2 (Shi No Numa)', fix); self.assertEqual(pc2xb3.missing_files('xbox', d), [('nazi_zombie_sumpf.ff', 'DLC: Map Pack 2 (Shi No Numa)')]); self.assertNotIn('extracted completely', fix)
 
 
 class MapProblems(unittest.TestCase):

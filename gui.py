@@ -107,7 +107,7 @@ class App(tk.Tk):
             entry.bind('<FocusIn>', lambda _, h=hint: self.say(h))
             for event in ('<FocusOut>', '<Return>'): entry.bind(event, lambda _: self.look())
             self.marks[key] = mark = ttk.Label(self.setup); mark.grid(row=row, column=3, padx=(0, 8))
-            mark.bind('<Enter>', lambda e, l=label: self.explain(e, l)); mark.bind('<Leave>', lambda _: self.show_tip())
+            mark.bind('<Enter>', lambda e, k=key, l=label: self.explain(e, k, l)); mark.bind('<Leave>', lambda _: self.show_tip())
         self.setup.columnconfigure(1, weight=1)
         foot = ttk.Frame(self.setup); foot.grid(row=len(FOLDERS), column=0, columnspan=4, sticky='ew', padx=8, pady=6)
         self.configured = tk.Label(foot, font=('Segoe UI', 9, 'bold')); self.configured.pack(side='left')
@@ -190,10 +190,13 @@ class App(tk.Tk):
         y = event.y_root + 18 if event.y_root + 18 + h <= bottom else event.y_root - 8 - h
         self.tip.geometry(f'+{x}+{y}')
 
-    def explain(self, event, label):
+    def explain(self, event, key, label):
         """Say what a prerequisite is missing, and what to do about it."""
         need = self.need(label)
-        if need: self.show_tip(event, f'{need[0]}: ' + (need[2] or 'found') + (f'\n\nWhat to do: {need[3]}' if need[3] else ''))
+        if not need: return
+        gone = pc2xb3.missing_files(key, Path(self.paths[key].get())) if need[1] == 'MISSING' and self.paths[key].get() else []
+        text = f'{len(gone)} missing file{"s" * (len(gone) > 1)}:\n' + '\n'.join(f'\u2022 {name}  -  {where}' for name, where in gone) if gone else need[2] or 'found'
+        self.show_tip(event, f'{need[0]}: {text}' + (f'\n\nWhat to do: {need[3]}' if need[3] else ''))
 
     def need(self, label):
         """The prerequisite that a folder's row stands for."""
