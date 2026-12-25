@@ -9,6 +9,9 @@
 - Black Ops: a map's own PC menus are left out instead of stopping the conversion (Büros der Toten, 3D Cinema)
 - Black Ops: a gun whose left hand or alternate gun is not in the map's files is kept without it, instead of stopping the game
 - Black Ops: large uncompressed pictures are made smaller too. Lost Offices needs 127 MB instead of 144
+- Black Ops: models, animations and pictures that nothing in a larger map uses are left out, to save memory
+- Black Ops: heavy models that a map places many times and that have no simpler version for far away get two (the seats and lamps of 3D Cinema)
+- Black Ops: the largest maps stream pictures of up to 512 instead of 1024, as little memory is left for them
 
 ## 0.1.0-beta.5
 

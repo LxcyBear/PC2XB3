@@ -181,6 +181,7 @@ class TextureSource:
         """archives: .iwd files, loose: folders holding images/*.iwi, game: the PC game's main folder.
         Earlier entries win."""
         self.index = {}
+        self.max_streamed = MAX_STREAMED     # largest side of a streamed image
         self.max_size = max_size     # largest side kept, by dropping mip levels: in-zone pixels must fit in memory
         self.shrunk = 0
         self.sizes = []              # (pixel bytes, name, w, h, format, levels) of each image encoded
@@ -278,7 +279,8 @@ class TextureSource:
         too_large = self.max_size and max(w, h) > self.max_size and fmt in CAN_ADD_LEVELS and not cube
         if (stream or too_large) and levels == 1 and fmt in CAN_ADD_LEVELS and min(w, h) >= 64 and not (w & w-1 or h & h-1):
             levels, linear = add_levels(w, h, fmt, linear)
-        limit = min(self.max_size or MAX_STREAMED, MAX_STREAMED) if levels > 1 else self.max_size
+        most = self.max_streamed if stream else MAX_STREAMED
+        limit = min(self.max_size or most, most) if levels > 1 else self.max_size
         if limit and max(w, h) > limit:
             w, h, fmt, levels, cube, linear = shrink(w, h, fmt, levels, cube, linear, limit)
             self.shrunk += 1

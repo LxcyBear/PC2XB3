@@ -29,6 +29,7 @@ from .fields import flat
 from .textures import ImagePack, PackedImages, TextureSource
 from .sounds import SoundSource, pack_file
 from .iwi import decode
+from .detail import add_levels, placed
 from .scripts import strip
 
 TECHSET = KINDS.index('techniqueset')
@@ -45,6 +46,7 @@ TECHSET_STANDINS = {
     'l_sm_r0c0n0_b1c1n1': 'l_sm_r0c0n0s0_b1c1n1',
     'l_sm_r0c0n0_b1c1n1s1': 'l_sm_r0c0n0s0_b1c1n1s1',
     'l_sm_r0c0n0_t1c1n1s1': 'l_sm_r0c0n0s0_t1c1n1s1',
+    'l_sm_r0c0n0s0_b1c1n1_b2c2n2s2': 'l_sm_r0c0n0s0_b1c1n1s1_b2c2n2s2',
     'wc_l_r0c0': 'wc_l_sm_r0c0',
     'wc_l_sm_b0c0n0s0sc0x0': 'wc_l_sm_b0c0n0s0x0',
     'mc_sw4_3d_unlit_flicker_alpha': 'mc_unlit_blend',      # glowing gun sights, which then glow steadily
@@ -57,6 +59,7 @@ TECHSET_STANDINS = {
     'mc_sw4_3d_neon_sign_transparent': 'mc_sw4_3d_neon_sign',
     'mc_sw4_3d_schematic_screen': 'mc_sw4_3d_schematic_screen_transparent',
     'mc_ui3d_wndb': 'mc_ui3d_wnda',
+    'mc_sw4_3d_unlit_scroll_transparent': 'mc_sw4_3d_unlit_scroll',
 }
 # A stand-in finds its textures by the hash of their names. (PC technique set, hash) -> (hash, first letter) of its own.
 COLOR_MAP = 0xa0ab1041, ord('c')
@@ -100,6 +103,9 @@ def asset_refs(a):
     return out
 
 
+LARGE_MAP = 100 << 20                            # bytes of memory from which what a map never uses is left out
+HUGE_MAP = 165 << 20                             # bytes of memory from which too little is left to stream large pictures
+STREAMED_KINDS = 38 << 20                        # bytes of the pictures and sounds that stay in memory, at most
 RESIDENT_IMAGES = 24 << 20                       # bytes. Stock zombie maps have 13 to 27 MB
 IMAGE_PACK, SOUND_PACK, MAP_PACK = 0, 3, 3       # kinds of pack, and the number of one that a zone brings
 
@@ -126,6 +132,49 @@ def script_text(a, order):
     return text
 
 
+WORD = re.compile(rb'[\w@/~&$-]+')
+NAMELESS = {'xmodel', 'xanim', 'image', 'material', 'techniqueset', 'pixelshader', 'sound', 'gfxworld', 'clipmap_pvs'}
+
+
+def spans_of(a, seen):
+    """The records of an asset that are not in seen yet, which they are added to."""
+    todo = [a.header]
+    while todo:
+        s = todo.pop()
+        if s in seen: continue
+        seen.add(s); yield s
+        todo.extend(r.target for r in s.refs if not isinstance(r.target, Asset))
+
+
+def words(assets):
+    """Every word in the scripts, guns, entities, tables and effects among assets: what they may load by name."""
+    out = set()
+    for a in assets:
+        if a.external or KINDS[a.kind] in NAMELESS: continue
+        for s in spans_of(a, set()):
+            if s.data is None: continue
+            d = bytes(s.data)
+            if KINDS[a.kind] == 'rawfile':
+                try: d = zlib.decompress(d[8:])
+                except zlib.error: pass
+            out.update(WORD.findall(d.lower()))
+    return out
+
+
+def unused(assets, resolve, named):
+    """The models, animations, materials and pictures among assets that nothing points at and no word names. A word that
+    ends in _ may be the start of a name that a script puts together."""
+    starts = tuple(w.decode('latin1') for w in named if w.endswith(b'_') and len(w) > 4)
+    users = {}
+    for a in assets:
+        for d in asset_refs(a): users.setdefault(resolve(d).identity, set()).add(a)
+    drop = lambda a: KINDS[a.kind] in ('xmodel', 'xanim', 'material', 'image') and not a.external \
+        and a.name.lower().encode('latin1', 'replace') not in named and not a.name.lower().startswith(starts)
+    maybe, gone = [a for a in assets if drop(a)], set()
+    while new := [a for a in maybe if a not in gone and users.get(a.identity, set()) <= gone]: gone.update(new)
+    return gone
+
+
 def drop_partners(gun, known, note):
     """The game stops when a gun names an alternate or left hand gun that no zone has. (A PC author can leave one in the
     iwd as text, which the console cannot read.) Such a gun is kept without its partner."""
@@ -144,6 +193,7 @@ class Build:
         self.shaders = list(shaders)      # (zone, layout) of more stock zones, opened only for technique sets
         self.pcs, self.stock, self.name = pcs, stock, name
         self.loose_scripts = loose_scripts
+        self.unused = Counter()          # kinds of the assets left out of a large map because nothing uses them
         self.lone_guns = []              # (gun, the partner it named) for guns whose partner no zone has
         self.own_scripts = {}             # the map's versions of scripts a base zone has: name -> text
         self.complete_from = complete_from
@@ -298,6 +348,24 @@ class Build:
         for c in roots:
             if KINDS[c.kind] == 'weapon' and not c.external and not c.zone.xenon:
                 drop_partners(c.header, lambda n: n in guns or self.in_base(c.kind, n), lambda n: self.lone_guns.append((c.name, n)))
+        def needs():
+            seen = set()
+            return STREAMED_KINDS + sum(s.size for a in roots if KINDS[a.kind] not in ('image', 'sound') and not a.external for s in spans_of(a, seen))
+        if self.complete_from is None and needs() > LARGE_MAP:
+            named = words([*roots, *self.base_assets.values()]).union(*(WORD.findall(t.lower()) for t in self.own_scripts.values()))
+            gone = unused(roots, lambda a: self.alias.get(a, a), named)
+            roots = [a for a in roots if a not in gone]
+            self.unused = Counter(KINDS[a.kind] for a in gone)
+            if needs() > HUGE_MAP: self.textures.max_streamed = 512
+        self.log['MB estimated'] = needs() >> 20
+        if self.complete_from is None and needs() < HUGE_MAP:
+            copies = Counter()
+            for a in roots:
+                if KINDS[a.kind] == 'gfxworld':
+                    for m, n in placed(a).items(): copies[self.alias.get(m, m)] += n
+            for a, n in copies.items():
+                if a.external or a.zone.xenon or a not in roots: continue
+                if new := add_levels(a.header, n): a.spans[0] = new; self.log['models with simpler versions added'] += 1
         if self.complete_from is not None:
             # Testing against a stock map: add every stock asset the build lacks (the console's own configstring
             # table among them), and drop the converted PC configstring table it replaces.
@@ -496,6 +564,8 @@ def main(argv):
         lines = []
         own, silent = b.sounds.log.get("the map's own sounds", 0), b.sounds.silent
         if b.log['PC menu left out']: lines.append(f"{b.log['PC menu left out']} of the map's own menus are left out: they are made for the PC")
+        if b.unused: lines.append(f"{b.unused['xmodel']} models, {b.unused['xanim']} animations and {b.unused['image']} pictures that nothing in the map uses are left out to save memory")
+        if n := b.log['models with simpler versions added']: lines.append(f'{n} models the map has many of get simpler versions for far away, so the console can keep up')
         if b.lone_guns: lines.append(f"{len(b.lone_guns)} guns lost their left hand or alternate gun, which the map's files lack: " + ', '.join(g for g, _ in b.lone_guns[:4]) + (' and more' if len(b.lone_guns) > 4 else ''))
         if b.own_scripts: lines.append(f"{len(b.own_scripts)} of the game's scripts are replaced by the map's own")
         if own: lines.append(f"{own} of the map's own sounds were converted")

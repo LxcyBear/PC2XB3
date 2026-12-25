@@ -203,6 +203,47 @@ class BlackOps(unittest.TestCase):
         drop_partners(g, {'tmplh_zm'}.__contains__, lost.append)
         self.assertEqual((lost, g.child(8).data[0x56a]), ([], 1))
 
+    def test_only_what_nothing_uses_is_left_out(self):
+        from types import SimpleNamespace
+        from bo1.build import unused
+        from bo1.graph import KINDS, Asset, Ref, Span
+        zone = SimpleNamespace(label='test')
+        def asset(kind, name, *uses):
+            return Asset(zone, KINDS.index(kind), name, [Span(kind, 4, 4, 1, 4*len(uses) or 4, 4*len(uses) or 4, bytes(4*len(uses) or 4), refs=[Ref(4*i, u) for i, u in enumerate(uses)])])
+        shown, lost = asset('image', 'shown'), asset('image', 'lost'); both = asset('image', 'both')
+        wall, old = asset('material', 'wall', shown, both), asset('material', 'old', lost, both)
+        world, prop = asset('gfxworld', 'map', wall), asset('xmodel', 'prop', old)
+        named, joined = asset('xmodel', 'named_by_script'), asset('xmodel', 'zombie_body_3')
+        everything = [shown, lost, both, wall, old, world, prop, named, joined]
+        gone = unused(everything, lambda a: a, {b'named_by_script', b'zombie_body_'})
+        self.assertEqual({a.name for a in gone}, {'prop', 'old', 'lost'})
+
+    def test_heavy_models_get_simpler_versions(self):
+        from bo1.detail import VERTEX, add_levels
+        from bo1.graph import Ref, Span
+        n = 24; points = [(x*4.0, y*4.0, 0.0) for y in range(n+1) for x in range(n+1)]         # a flat sheet
+        verts = b''.join(VERTEX.pack(*p, 1.0, 255, 255, 255, 255, p[0]/96, p[1]/96, 7, 7) for p in points)
+        quads = [y*(n+1)+x for y in range(n) for x in range(n)]
+        tris = b''.join(struct.pack('<6H', q, q+1, q+n+1, q+1, q+n+2, q+n+1) for q in quads); count = 2*n*n
+        def model(lods=1):
+            rigid = Span('XRigidVertList', 4, 4, 1, 12, 12, struct.pack('<4HI', 0, len(points), 0, count, 0xffffffff))
+            surfs = Span('XSurface', 4, 4, 1, 68, 68, struct.pack('<4H60x', 1, 0, len(points), count), refs=[
+                Ref(32, Span('GfxPackedVertex', 6, 16, len(points), 32, len(verts), verts)), Ref(40, rigid), Ref(12, Span('XSurfaceTri16', 5, 16, count, 6, len(tris), tris))])
+            h = bytearray(252); h[6] = 1; struct.pack_into('<f2HI', h, 40, 3000.0, 1, 0, 0x80000000); struct.pack_into('<f', h, 188, 60.0); struct.pack_into('<H', h, 216, lods)
+            return Span('XModel', 4, 4, 1, 252, 252, bytes(h), refs=[Ref(32, surfs), Ref(36, Span('Material*', 4, 4, 1, 4, 4, bytes(4))), Ref(220, Span('XModelHighMipBounds', 4, 4, 1, 16, 16, bytes(16)))])
+        self.assertIsNone(add_levels(model(), 5)); self.assertIsNone(add_levels(model(2), 500))      # few copies; has some already
+        old = model(); m = add_levels(old, 500); surfs = m.child(32)
+        self.assertEqual((m.data[6], struct.unpack_from('<H', m.data, 216)[0], surfs.count, m.child(36).count, m.child(220).size), (3, 3, 3, 3, 48))
+        self.assertEqual([struct.unpack_from('<f2H', m.data, 40 + 32*i) for i in range(3)], [(480.0, 1, 0), (1440.0, 1, 1), (3000.0, 1, 2)])
+        kept = [struct.unpack_from('<2H', surfs.data, 68*i + 4) for i in range(3)]
+        self.assertEqual(kept[0], (len(points), count)); self.assertLessEqual(kept[1][1], count*.4); self.assertLessEqual(kept[2][1], count*.12)
+        for i, (v, t) in enumerate(kept):
+            index = struct.unpack(f'<{3*t}H', surfs.child(68*i + 12).data); self.assertLess(max(index), v)
+            self.assertEqual(surfs.child(68*i + 40).data[2:4], struct.pack('<H', v))
+            corners = [VERTEX.unpack_from(surfs.child(68*i + 32).data, 32*k)[:3] for k in range(v)]
+            self.assertEqual([f(p[k] for p in corners) for k in (0, 1) for f in (min, max)], [0, 96, 0, 96])      # the outline stays
+        self.assertEqual((old.data[6], old.child(32).count), (1, 1))
+
     def test_collision_tree_children_keep_their_order(self):
         from bo1.fields import convert
         out = convert('cLeafBrushNode_s', struct.pack('<BxhIffHH', 1, 0, 0x8033601, 283.5, 894.0, 70, 256))
