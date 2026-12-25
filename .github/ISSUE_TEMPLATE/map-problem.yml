@@ -27,9 +27,9 @@ body:
   - type: textarea
     id: report
     attributes:
-      label: report.json
-      description: "From .cache/maps/<map>/<version>/. Don't attach game files or maps."
-      render: json
+      label: Failure log or report.json
+      description: "The failure log is in the crashes folder, report.json in .cache/maps/<map>/<version>/. Don't attach game files or maps."
+      render: text
   - type: input
     id: version
     attributes:

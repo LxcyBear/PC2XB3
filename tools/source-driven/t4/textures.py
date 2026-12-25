@@ -26,6 +26,29 @@ def halve(linear,w,h,fmt):
     require(len(made)==n//4,(w,h,fmt,len(made)))
     return made
 
+def complete(linear,w,h,fmt,levels,cube=False):
+    """Levels down to 1x1. Some tools leave out the smallest ones, which the console can't do without: they are made
+    from the last level there is. Returns the data and its number of levels."""
+    full=max(w,h).bit_length()
+    if levels in (1,full): return linear,levels
+    edge,unit={ARGB:(1,4),XRGB:(1,4),L8:(1,1),DXT1:(4,8),DXT3:(4,16),DXT5:(4,16),DXN:(4,16)}[fmt]
+    size=lambda n: max(1,((w>>n)+edge-1)//edge)*max(1,((h>>n)+edge-1)//edge)*unit
+    faces=6 if cube else 1
+    if levels>full: return linear[:sum(map(size,range(full)))*faces],full
+    if cube: return linear[:size(0)*6],1
+    data=bytes(linear); last=data[-size(levels-1):]
+    for n in range(levels,full):
+        lw,lh=max(1,w>>n-1),max(1,h>>n-1); nw,nh=max(1,w>>n),max(1,h>>n)
+        if edge==4:
+            # A level of up to 4x4 is one block. Of a larger one, every other block of every other row is close enough.
+            across,down=(lw+3)//4,(lh+3)//4; nx,ny=(nw+3)//4,(nh+3)//4; sx,sy=min(2,across),min(2,down)
+            last=b''.join(last[(y*sy*across+x*sx)*unit:][:unit] for y in range(ny) for x in range(nx))
+        else:
+            sx,sy=lw//nw,lh//nh
+            last=bytes(sum(last[((y*sy+j)*lw+x*sx+i)*unit+c] for j in range(sy) for i in range(sx))//(sx*sy) for y in range(nh) for x in range(nw) for c in range(unit))
+        data+=last
+    return data,full
+
 class TextureSource:
     def __init__(self,archives,cache,own=()):
         self.cache=cache
@@ -131,6 +154,7 @@ class TextureSource:
             path,member=self.index[(source or a.name).lower()]
             with zipfile.ZipFile(path) as z:
                 w,h,fmt,levels,flags,linear=decode_iwi(z.read(member),semantic)
+        linear,levels=complete(linear,w,h,fmt,levels,cube)
         for _ in range(drop):      # the author's own smaller levels, largest first in the data
             if levels==1 and not cube:
                 linear=halve(linear,w,h,fmt)

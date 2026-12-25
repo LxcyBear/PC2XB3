@@ -8,7 +8,7 @@ import hashlib, json, os, re, shutil, subprocess, sys, tarfile, urllib.request, 
 from pathlib import Path
 
 REPO = 'LxcyBear/PC2XB3'
-KEEP = ('.cache', '.update', 'output', 'pc2xb3.json')      # never replaced
+KEEP = ('.cache', '.update', 'output', 'crashes', 'pc2xb3.json')      # never replaced
 
 
 def order(version):

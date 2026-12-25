@@ -12,7 +12,7 @@ You supply your own copy of both games. Originals are only read, never changed.
 import argparse, hashlib, importlib.util, json, os, runpy, shutil, struct, subprocess, sys, zipfile, zlib
 from pathlib import Path
 
-VERSION = '0.1.0-beta.5'
+VERSION = '0.1.0-beta.6'
 FROZEN = getattr(sys, 'frozen', False)      # the packaged release
 EXE = '.exe' if os.name == 'nt' else ''
 ROOT = Path(sys.executable if FROZEN else __file__).resolve().parent
@@ -30,25 +30,40 @@ HELPERS = ('TextureEncode', 'AnimEncode')
 WORKERS = {'encode1.exe': (), 'stream-encoder.exe': ('--stream',)}
 
 
+WINDOW = bool(os.environ.get('PC2XB3_WINDOW'))      # set by the window, which reads the lines that start with @
+told = []
+
+
+def tell(mark, text):
+    """A line for the window only: @progress PERCENT, or @reason TEXT for why a map could not be converted."""
+    if mark == 'reason': told.append(text)
+    if WINDOW: print(f'@{mark} {text}', flush=True)
+
+
 def stop(message):
+    if not told: tell('reason', message.replace('\n', ' '))
     sys.stdout.flush(); sys.exit('pc2xb3: ' + message)
 
 
-def run(*command, quiet=False):
-    """Run a tool. With quiet, show only its progress lines, and the end of its output when it fails."""
+def run(*command, quiet=False, share=None):
+    """Run a tool. With quiet, show only its progress lines, and the end of its output when it fails.
+    share is the part of the whole conversion that it does: (from percent, to percent)."""
     env = dict(os.environ, PYTHONPATH=os.pathsep.join(map(str, (TOOLS, ROOT/'tools/oat-xenon'))), PYTHONUTF8='1',
                PATH=str(ROOT/'bin') + os.pathsep + os.environ.get('PATH', ''))
     process = subprocess.Popen([str(c) for c in command], cwd=ROOT, env=env, text=True, encoding='utf8', errors='replace',
                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     lines = []
     for line in process.stdout:
+        if line.startswith('@progress '):
+            if share: tell('progress', round(share[0] + (share[1] - share[0]) * float(line.split()[1]) / 100))
+            continue
         lines.append(line)
         if line.startswith('> '): print('  ' + line[2:], end='', flush=True)
         elif not quiet: print('  ' + line, end='', flush=True)
     if process.wait():
         if quiet:
             log = ROOT/'.cache'/'last-error.txt'; log.parent.mkdir(exist_ok=True); log.write_text(''.join(lines), 'utf8')
-            for line in summary(lines): print('  ' + line, flush=True)
+            for line in summary(lines): print('  ' + line, flush=True); tell('reason', line)
             print(f'  The whole error is in {log}', flush=True)
         stop(f'{name_of(command)} failed ({process.returncode})')
 
@@ -104,30 +119,6 @@ def ready_made():
     return all((ROOT/'bin'/(n + EXE)).exists() for n in HELPERS)
 
 
-def problems(paths):
-    """Everything missing before a conversion can run."""
-    out = []
-    if sys.version_info < (3, 11): out.append('Python 3.11 or newer')
-    try:
-        import PIL
-        if tuple(map(int, PIL.__version__.split('.')[:2])) < (11, 2): out.append('Pillow 11.2 or newer')
-    except ImportError: out.append('Pillow (pip install -r requirements.txt)')
-    try: import av
-    except ImportError: out.append('PyAV (pip install -r requirements.txt)')
-    path = str(ROOT/'bin') + os.pathsep + os.environ.get('PATH', '')
-    tools = ['node'] + ([] if ready_made() else ['dotnet']) + ([] if os.name == 'nt' else ['wine'])
-    out += [f'{t} on the PATH' for t in tools if not shutil.which(t, path=path)]
-    out += [f'{paths["pc"]}/main/*.iwd'] if not list((paths['pc']/'main').glob('*.iwd')) else []
-    for name in PC_FILES:
-        f = paths['pc']/'zone/english'/(name+'.ff')
-        if not f.is_file(): out.append(str(f))
-    for name in XBOX_FILES:
-        f = paths['xbox']/(name+'.ff')
-        if not f.is_file(): out.append(str(f))
-    if not paths['codxe_patch'].is_file(): out.append(str(paths['codxe_patch']))
-    return out
-
-
 NO_SOUND = ("warning: without the Xbox 360 SDK, the map authors' own sounds are left out. Stock sounds still work. "
             "Run setup again with --sdk to include them")
 
@@ -149,10 +140,9 @@ def find_patch(xbox):
 
 def setup(args):
     args.sdk = args.sdk or find_sdk(); args.codxe_patch = args.codxe_patch or find_patch(args.xbox)
-    if not args.codxe_patch: stop('CodXe\'s patch.ff was not found in the Xbox game folder. Give it with --codxe-patch')
-    paths = dict(pc=args.pc.resolve(), xbox=args.xbox.resolve(), codxe_patch=args.codxe_patch.resolve())
-    missing = problems(paths)
-    if missing: stop('missing:\n  ' + '\n  '.join(missing))
+    paths = dict(pc=args.pc.resolve(), xbox=args.xbox.resolve(), **(dict(codxe_patch=args.codxe_patch.resolve()) if args.codxe_patch else {}))
+    missing = missing_for_setup(prerequisites(dict(paths, sdk=args.sdk)))
+    if missing: stop('setup cannot start yet. Missing:\n' + missing)
     for d in (AUDIO, SCHEMA, ROOT/'.cache/zones', ROOT/'.cache/textures'): d.mkdir(parents=True, exist_ok=True)
     for name in ('T4.wasm', 'T4Xenon.wasm'):
         if not (SCHEMA/name).exists(): shutil.copy2(PREBUILT/name, SCHEMA/name)
@@ -184,42 +174,117 @@ def optional(family, files):
     if todo: script(TOOLS/'index_zones.py', family, *todo)
 
 
-def prerequisites(paths):
-    """(name, 'OK', 'MISSING' or 'WARNING', detail) for everything a conversion needs. paths may lack entries."""
-    def files(folder, names):
-        gone = [n for n in names if not (folder/n).is_file()]
-        return gone and 'not found: ' + ', '.join(gone[:4]) + (f' and {len(gone)-4} more' if len(gone) > 4 else '')
+def lacking(folder, names):
+    """What a chosen folder lacks, in full, or '' when every file is there."""
+    if not folder.is_dir(): return f'this folder does not exist: {folder}'
+    gone = [n for n in names if not (folder/n).is_file()]
+    if not gone: return ''
+    if len(gone) == len(names) > 1: return f'none of the {len(names)} files needed are in {folder}, for example {names[0]}'
+    return f'not found in {folder}: ' + ', '.join(gone)
+
+
+def nearby(folder, probe):
+    """The folder that was probably meant: the one above or below the chosen folder that has the file."""
+    try: places = [folder.parent, folder.parent.parent, *sorted(p for p in folder.iterdir() if p.is_dir())]
+    except OSError: places = [folder.parent]
+    return next((p for p in places if (p/probe).is_file()), None)
+
+
+def tools_missing(modules, programs, files):
+    """Parts of the converter itself that are not there, and what to do about it."""
     path = str(ROOT/'bin') + os.pathsep + os.environ.get('PATH', '')
-    gone = [t for t in ['node'] + ([] if ready_made() else ['dotnet']) if not shutil.which(t, path=path)]
-    gone += [n for n in ('T4.wasm', 'T4Xenon.wasm') if not (PREBUILT/n).is_file()]
-    if not FROZEN: gone += [f'{n} (pip install -r requirements.txt)' for m, n in (('PIL', 'Pillow'), ('av', 'PyAV')) if not importlib.util.find_spec(m)]
-    yield 'Converter tools', 'MISSING' if gone else 'OK', 'not found: ' + ', '.join(gone) if gone else ''
-    pc, xbox, patch = (paths.get(k) for k in ('pc', 'xbox', 'codxe_patch'))
-    bad = 'folder not chosen' if not pc else files(pc/'zone/english', [n + '.ff' for n in PC_FILES]) or ('' if list((pc/'main').glob('*.iwd')) else 'not found: main/*.iwd')
-    yield 'PC World at War', 'MISSING' if bad else 'OK', bad or str(pc)
-    bad = 'folder not chosen' if not xbox else files(xbox, [n + '.ff' for n in XBOX_FILES])
-    yield 'Xbox 360 World at War', 'MISSING' if bad else 'OK', bad or str(xbox)
-    bad = 'file not chosen' if not patch else '' if patch.is_file() else f'not found: {patch}'
-    yield 'CodXe patch.ff', 'MISSING' if bad else 'OK', bad or str(patch)
-    if not bad and not patch.with_name('patch_ui.ff').is_file():
-        yield 'CodXe patch_ui.ff', 'WARNING', 'not beside patch.ff, so map pictures are made for the newest CodXe'
-    sdk = paths.get('sdk')
-    if not missing_encoders(): yield 'Sound encoder', 'OK', ''
-    elif sdk and (sdk/'lib/x64/vs2010/xmaencoder.lib').is_file(): yield 'Xbox 360 SDK', 'OK', str(sdk)
-    else: yield 'Xbox 360 SDK', 'WARNING', "not found, so the map authors' own sounds are left out. Stock sounds still work"
+    gone = [t for t in programs if not shutil.which(t, path=path)] + [f.name for f in files if not f.is_file()]
+    if not FROZEN:
+        if sys.version_info < (3, 11): gone.append('Python 3.11 or newer')
+        gone += [n for m, n in modules if not importlib.util.find_spec(m)]
+        if importlib.util.find_spec('PIL'):
+            import PIL
+            if tuple(map(int, PIL.__version__.split('.')[:2])) < (11, 2): gone.append('Pillow 11.2 or newer')
+    fix = 'Download PC2XB3 again and unpack the whole archive. If files disappear afterwards, look in your antivirus program' if FROZEN else \
+          'Run pip install -r requirements.txt, and install the programs that are named here'
+    return ('not found: ' + ', '.join(gone), fix) if gone else ('', '')
+
+
+def pc_game(folder):
+    if not folder: return 'folder not chosen', 'Press Browse and choose the folder that holds CoDWaW.exe, main and zone'
+    bad = lacking(folder, [f'zone/english/{n}.ff' for n in PC_FILES])
+    if not bad: return ('', '') if list((folder/'main').glob('*.iwd')) else (f'not found in {folder}: main/*.iwd, the game\'s textures and sounds', 'Verify the game\'s files in Steam, or install it again')
+    right = nearby(folder, 'zone/english/common.ff')
+    if right: return bad, f'The right folder looks like {right}. Press Browse and choose that one'
+    others = sorted(p.parent.name for p in folder.glob('zone/*/common.ff') if p.parent.name.lower() != 'english')
+    if others: return bad, f'This copy of the game is in another language ({", ".join(others)}). PC2XB3 needs the English one. In Steam, change the language of the game to English'
+    if (folder/'CoDWaW.exe').is_file() or (folder/'zone').is_dir(): return bad, 'Verify the game\'s files in Steam, or install it again in English'
+    return bad, 'This is not the World at War folder. Choose the one that holds CoDWaW.exe, main and zone'
+
+
+def xbox_game(folder):
+    if not folder: return 'folder not chosen', 'Press Browse and choose the folder of the extracted Xbox 360 game, with default.xex and common.ff'
+    names = [n + '.ff' for n in XBOX_FILES]; bad = lacking(folder, names)
+    if not bad: return '', ''
+    right = nearby(folder, 'common.ff')
+    if right and not (folder/'common.ff').is_file(): return bad, f'The right folder looks like {right}. Press Browse and choose that one'
+    if not (folder/'common.ff').is_file():
+        if folder.is_dir() and any(p.suffix.lower() == '.iso' for p in folder.iterdir()): return bad, 'This folder has a disc image (.iso). Extract it first, then choose the folder with default.xex and common.ff'
+        return bad, 'This is not the extracted Xbox 360 game. Choose the folder with default.xex and common.ff. The PC version\'s files do not work here'
+    gone = [n for n in names if not (folder/n).is_file()]
+    maps = [n for n in gone if n.startswith(('nazi_zombie_asylum', 'nazi_zombie_sumpf', 'nazi_zombie_factory'))]
+    fixes = []
+    if maps: fixes.append(f'{", ".join(maps)}: from the downloadable zombie maps (Map Packs 1, 2 and 3). Copy the .ff files of your extracted download into {folder}')
+    if len(gone) > len(maps): fixes.append('The game was not extracted completely. Extract the disc again')
+    return bad, '. '.join(fixes)
+
+
+def codxe_file(patch):
+    if patch and patch.is_file(): return '', ''
+    return (f'not found: {patch}' if patch else 'file not chosen'), 'Press Browse and choose patch.ff in the zone folder of the CodXe version you play with. That folder is beside usermaps'
+
+
+def prerequisites(paths):
+    """(name, 'OK', 'MISSING' or 'WARNING', detail, what to do) for everything a conversion needs. paths may lack entries."""
+    def need(name, bad, fix='', fine=''): return name, 'MISSING' if bad else 'OK', bad or fine, fix if bad else ''
+    pc, xbox, patch, sdk = (paths.get(k) for k in ('pc', 'xbox', 'codxe_patch', 'sdk'))
+    found = [need('Converter tools', *tools_missing((('PIL', 'Pillow'), ('av', 'PyAV')), ['node'] + ([] if ready_made() else ['dotnet']), [PREBUILT/n for n in ('T4.wasm', 'T4Xenon.wasm')])),
+             need('PC World at War', *pc_game(pc), str(pc)), need('Xbox 360 World at War', *xbox_game(xbox), str(xbox)), need('CodXe patch.ff', *codxe_file(patch), str(patch))]
+    if patch and patch.is_file() and not patch.with_name('patch_ui.ff').is_file():
+        found.append(('CodXe patch_ui.ff', 'WARNING', 'not beside patch.ff, so map pictures are made for the newest CodXe', f'Copy patch_ui.ff from the same CodXe version into {patch.parent}'))
+    found.append(sound_encoder(sdk, not missing_encoders(), 'left out'))
+    if os.name != 'nt' and (not missing_encoders() or sdk) and not shutil.which('wine'): found.append(need('Wine', 'not found', "Install Wine. The map authors' own sounds need it on Linux"))
     used = settings() if CONFIG.exists() else {}; known = index()
     wanted = [used['pc']/'zone/english'/(n + '.ff') for n in PC_FILES] + [used['xbox']/(n + '.ff') for n in XBOX_FILES] + [used['codxe_patch']] if used else []
     if not used: bad = 'not done yet'
     elif any(paths.get(k) and os.path.normcase(paths[k]) != os.path.normcase(v) for k, v in used.items()): bad = 'the folders have changed since the last setup'
     elif any('zone' not in known.get(str(f), {}) for f in wanted) or not all((SCHEMA/n).is_file() for n in ('T4.wasm', 'T4Xenon.wasm')): bad = 'not complete'
     else: bad = ''
-    yield 'Setup', 'MISSING' if bad else 'OK', bad
+    yield from finish(found, need('Setup', bad, 'Press Configure Tool'))
+
+
+def sound_encoder(sdk, made, without):
+    """The optional SDK, as a line of prerequisites."""
+    if made: return 'Xbox 360 SDK', 'OK', 'the sound encoder is ready', ''
+    if sdk and (sdk/'lib/x64/vs2010/xmaencoder.lib').is_file(): return 'Xbox 360 SDK', 'OK', str(sdk), ''
+    why = f'lib/x64/vs2010/xmaencoder.lib is not in {sdk}' if sdk else 'not found'
+    return 'Xbox 360 SDK', 'WARNING', f"{why}, so the map authors' own sounds are {without}. Stock sounds still work", 'Optional. Install the Xbox 360 SDK with its Windows x64 libraries, then press Configure Tool'
+
+
+def finish(found, last):
+    """Setup comes last, and can only be done once nothing else is missing. Reading the game files needs room."""
+    if last[1] == 'MISSING':
+        if any(f[1] == 'MISSING' for f in found): last = (*last[:3], 'First fix what is missing above, then press Configure Tool')
+        free = shutil.disk_usage(ROOT).free / 2**30
+        if free < 10: found.append(('Disk space', 'WARNING', f'{free:.1f} GB free on the drive with PC2XB3, and setup and conversions need about 10 GB', f'Free some space, or move the PC2XB3 folder to another drive'))
+    return [*found, last]
+
+
+def missing_for_setup(needs):
+    """One readable block for everything that keeps setup from starting, or ''."""
+    return '\n'.join(f'  {name}: {detail}' + (f'\n    -> {fix}' if fix else '') for name, state, detail, fix in needs if state == 'MISSING' and name != 'Setup')
 
 
 def check(_):
     missing = 0
-    for name, state, detail in prerequisites(dict(settings() if CONFIG.exists() else {}, sdk=find_sdk())):
+    for name, state, detail, fix in prerequisites(dict(settings() if CONFIG.exists() else {}, sdk=find_sdk())):
         print(f'{name}: {state}' + (f' ({detail})' if detail else '')); missing += state == 'MISSING'
+        if fix: print(f'  -> {fix}')
     if missing: stop('not ready')
     print('PC2XB3', VERSION, 'is ready')
 
@@ -261,11 +326,23 @@ def maps_in(path):
     return found
 
 
-def map_type(f):
-    """UGX for maps made with UGX Mod (its scripts, guns or lobby are in the folder), Normal otherwise."""
-    folder = Path(f).parent
-    if any(p.name.lower().startswith(('ugx_mod', 'ugxm_')) for p in folder.iterdir()): return 'UGX'
-    return 'Normal'
+CONSOLE = {b'IWff0100': 'a signed Xbox 360 file', b'IWffu100': 'an Xbox 360 file'}
+GAMES = {387: 'World at War', 473: 'Black Ops'}      # the fast file version of each game
+
+
+def map_problems(f, files=None, version=387):
+    """Why a map cannot be converted, as far as its files tell before trying. Empty when nothing is wrong."""
+    out = []
+    for p in files or sources(f):
+        try:
+            with p.open('rb') as file: head = file.read(12)
+        except OSError: out.append(f'{p.name} cannot be opened. It is missing or in use: {p}'); continue
+        if len(head) < 12 or head[:4] != b'IWff': out.append(f'{p.name} is damaged or not a map file. Download or install the map again'); continue
+        little, big = struct.unpack('<I', head[8:])[0], struct.unpack('>I', head[8:])[0]
+        if little == version: continue
+        if big in GAMES: out.append(f'{p.name} is {CONSOLE.get(head[:8], "an Xbox 360 file")} already. Choose the PC version of the map')
+        else: out.append(f'{p.name} is not a PC {GAMES[version]} map' + (f', but a {GAMES[little]} one' if little in GAMES else ''))
+    return out
 
 
 def arena_maps(folder):
@@ -383,7 +460,7 @@ def convert_one(args, source):
     rating, why, size, _ = size_check(source)
     if rating == 'TOO LARGE' and not args.allow_too_large: stop(f'{name} was skipped. {why} Use --allow-too-large to convert it anyway')
     if rating != 'OK': print('  size warning: ' + why, flush=True)
-    folder = source.parent
+    folder = source.parent; told.clear(); tell('progress', 1)
     add('pc', [f for f in sorted(folder.glob('*.ff')) if not f.stem.endswith('_load')])
     new = [f for f in multiplayer(paths['xbox']) if str(f) not in index()]
     if new: print('reading the multiplayer maps once, for the stock assets custom maps borrow', flush=True); optional('xbox', new)
@@ -393,9 +470,10 @@ def convert_one(args, source):
     print(f'converting {title}', flush=True)
     if missing_encoders(): print(NO_SOUND, flush=True)
     script(TOOLS/'build_map.py', source, f'v{n}', '--title', title, '--main', paths['pc']/'main', '--xbox', paths['xbox'],
-        '--codxe-patch', paths['codxe_patch'], '--budget', args.budget, *(['--stream-above', TIGHT_STREAM_KB] if size > PROVEN else []), *(['--allow-too-large'] if args.allow_too_large else []), '--reverb', args.reverb, *(['--extra', *[e.resolve() for e in args.extra]] if args.extra else []), quiet=True)
+        '--codxe-patch', paths['codxe_patch'], '--budget', args.budget, *(['--stream-above', TIGHT_STREAM_KB] if size > PROVEN else []), *(['--allow-too-large'] if args.allow_too_large else []), '--reverb', args.reverb, *(['--extra', *[e.resolve() for e in args.extra]] if args.extra else []), quiet=True, share=(5, 85))
     work = builds/f'v{n}'; report = json.loads((work/'report.json').read_text())
-    for kind, items in {**report['failed'], **{'not found: '+k: v for k, v in report['missing'].items()}}.items(): print(f'  {kind}: {", ".join(map(str, items[:6]))}')
+    for kind, items in {**report['failed'], **{'not found: '+k: v for k, v in report['missing'].items()}}.items():
+        line = f'{kind}: {", ".join(map(str, items[:6]))}'; print('  ' + line); tell('reason', line)
     if report['failed']: stop(f'the map did not convert completely. See {work/"report.json"}')
     image = args.preview.resolve() if args.preview else loading_screen(folder, name, work)
     if image is None: print('  no loading screen found, so the map has a black loading screen and no preview. Add one with --preview')
@@ -411,8 +489,10 @@ def convert_one(args, source):
     menu = paths['codxe_patch'].with_name('patch_ui.ff')
     if menu.is_file(): add('xbox', [menu])
     elif image: print('  warning: there is no patch_ui.ff beside CodXe\'s patch.ff, so the preview is made for the newest CodXe')
+    tell('progress', 93)
     script(TOOLS/'export.py', work/name, out, *(['--patch-ui', menu] if menu.is_file() else []), '--title', title, '--author', args.author, '--version', args.map_version,
         '--description', args.description, *(['--image', image] if image else []), *(['--crop', args.crop] if args.crop else []))
+    tell('progress', 100)
     print(f'{report["budget"]["after"]} MB of console memory. Copy the folder into CodXe\'s usermaps folder')
 
 

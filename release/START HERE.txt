@@ -3,9 +3,11 @@ PC2XB3: World at War PC custom zombie maps to Xbox 360 (CodXe)
 1. Unpack this whole folder somewhere with 10 GB of free space, not inside Program Files.
 2. Open PC2XB3.exe (on Linux: ./PC2XB3).
 3. Choose your PC World at War folder and your extracted Xbox 360 World at War folder. Press Configure Tool. This is needed once.
-4. Press Add maps and choose the PC map's mod folder. Press Convert.
+4. Press Add maps and choose the PC map's mod folder. Press Convert. Each map has a progress bar.
    The icon beside each map shows whether it fits on a real console. Point at it for the reason.
    Maps with a red X are too large, and are skipped unless you tick Convert Incompatible Maps Anyways.
+   A red X beside the progress bar means the map can't be converted. Point at it for the reason and any missing files.
+   If a map failed, Save Failure Log can be pressed when all maps are done. It saves one text file in the crashes folder.
 5. Press Open Converted Folder and copy the map's folder into CodXe's usermaps folder:
    CodXe beta (r431), Xbox 360:  _codxe/games/t4/usermaps
    CodXe beta (r431), Xenia:     plugins/4156081C/_codxe/usermaps

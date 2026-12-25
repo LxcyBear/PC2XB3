@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.1.0-beta.6
+
+- The map list shows a progress bar for each map, for the whole conversion
+- A map that can't be converted has a red X beside its progress bar. Point at it for the reason and for any files that are missing. Maps that are damaged, already converted or from another game are recognised when they are added, and skipped
+- The setup says exactly what is missing and what to do about it: every missing file by name, the right folder when the one above or below it was chosen, a PC game in another language, a disc image that is not extracted, and the downloadable zombie maps. Each folder has an icon with the details, and **Configure Tool** lists everything at once
+- When a map failed, **Save Failure Log** can be pressed once all maps are done. It writes the details of every map to one text file in the `crashes` folder. PC2XB3 no longer asks to report problems on GitHub, and sends nothing
+- The map list no longer has a **Type** column
+- On Linux, setup only needs Wine for the map authors' own sounds
+- Textures saved without their smallest levels convert instead of stopping the map (Santa's Little Secret). The missing levels are made from the last one
+
 ## 0.1.0-beta.5
 
 - **Add maps** can pick several map folders at once
