@@ -181,13 +181,13 @@ PACKS = dict(asylum='Map Pack 1 (Verruckt)', sumpf='Map Pack 2 (Shi No Numa)', f
 
 
 def origin(name):
-    """Where a file of the Xbox 360 game comes from: its downloadable content, or the disc."""
-    return next((f'DLC: {pack}' for part, pack in PACKS.items() if name.startswith('nazi_zombie_' + part)), 'the game disc')
+    """Where a file of the Xbox 360 game comes from: its downloadable content, or '' for the game itself."""
+    return next((f'DLC: {pack}' for part, pack in PACKS.items() if name.startswith('nazi_zombie_' + part)), '')
 
 
 def missing_files(key, folder):
     """(file, where it comes from) for every file that a chosen folder lacks. key is the folder's name in FOLDERS."""
-    if key == 'pc': return [(n, 'the PC game, in English') for n in (f'zone/english/{n}.ff' for n in PC_FILES) if not (folder/n).is_file()] + ([] if any((folder/'main').glob('*.iwd')) else [('main/*.iwd', 'the PC game')])
+    if key == 'pc': return [(n, '') for n in (f'zone/english/{n}.ff' for n in PC_FILES) if not (folder/n).is_file()] + ([] if any((folder/'main').glob('*.iwd')) else [('main/*.iwd', '')])
     if key == 'xbox': return [(n, origin(n)) for n in (n + '.ff' for n in XBOX_FILES) if not (folder/n).is_file()]
     return []
 
@@ -196,8 +196,7 @@ def lacking(key, folder):
     """What the chosen folder lacks, in words, or '' when every file is there."""
     if not folder: return 'folder not chosen'
     if not folder.is_dir(): return f'this folder does not exist: {folder}'
-    gone = missing_files(key, folder)
-    return gone and 'not found: ' + ', '.join(f'{name} ({where})' for name, where in gone) or ''
+    return ', '.join(name + (f' ({where})' if where else '') for name, where in missing_files(key, folder))
 
 
 def tools_missing(modules, programs, files):

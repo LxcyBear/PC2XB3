@@ -19,7 +19,7 @@
 
 - The map list shows a progress bar for each map, for the whole conversion
 - A map that can't be converted has a red X beside its progress bar. Point at it for the reason and for any files that are missing. Maps that are damaged, already converted or from another game are recognised when they are added, and skipped
-- Setup names every missing file and where it comes from, such as the map pack. A folder that lacks files gets a red X. Point at it for the list
+- Setup names every missing file, and the map pack it comes from if it is DLC. A folder that lacks files gets a red X. Point at it for the list
 - When a map failed, **Save Failure Log** can be pressed once all maps are done. It writes the details of every map to one text file in the `crashes` folder. PC2XB3 no longer asks to report problems on GitHub, and sends nothing
 - The map list no longer has a **Type** column
 - On Linux, setup only needs Wine for the map authors' own sounds
