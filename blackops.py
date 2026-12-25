@@ -202,8 +202,9 @@ def own_title(f):
     """The author's title of a map. mod.arena has it, or the name of a text in the map's fast files.
     Without one it is the name of the mod's folder, or made from the file's name."""
     title = arena_title(f.parent, f.stem)
-    if title != f.stem: return title
-    names = [m[2] for a in sorted(f.parent.glob('*.arena')) for m in re.finditer(r'\bmap"?\s+"(\w+)"[^{}]*?\blongname"?\s+"((?:MOD|MENU)_\w+)"', a.read_text('latin1'), re.I) if m[1].lower() == f.stem.lower()]
+    label = r'(?:MOD|MENU)_\w+|[A-Z\d]+(?:_[A-Z\d]+){2,}'      # MOD_TITLE, KOWMOD_ZOMBIE_KOW_CAPS
+    if title != f.stem and not re.fullmatch(label, title): return title
+    names = [m[2] for a in sorted(f.parent.glob('*.arena')) for m in re.finditer(r'\bmap"?\s+"(\w+)"[^{}]*?\blongname"?\s+"(\w+)"', a.read_text('latin1'), re.I) if m[1].lower() == f.stem.lower() and re.fullmatch(label, m[2])]
     for source in sources(f) if names else ():
         try: data = zlib.decompressobj().decompress(source.read_bytes()[12:])
         except (OSError, zlib.error): continue
@@ -262,7 +263,7 @@ def convert_one(args, source):
     if (work/'scripts').is_dir(): shutil.move(work/'scripts', out/'scripts')
     script(T5/'loading.py', folder, name, out, '--stock', paths['xbox']/LOADING, *(['--image', args.preview.resolve()] if args.preview else []), quiet=True)
     text = f'{args.description.strip()} {CREDIT}'.strip()
-    (out/'map.arena').write_text(arena(name, dict(longname=title, author=args.author, revision=args.map_version, description=text)), 'utf8')
+    (out/'map.arena').write_bytes(arena(name, dict(longname=title, author=args.author, revision=args.map_version, description=text)).encode('cp1252', 'replace'))     # the game's fonts have one byte a letter
     print(f'Copy the folder {name} into the usermaps folder of CoD Xe\'s Black Ops folder')
 
 

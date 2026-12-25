@@ -315,6 +315,8 @@ class BlackOps(unittest.TestCase):
             for folder, title in ('BabelTower', 'Babel Tower'), ('apartment', 'Apartment'), ("Clippy's World", "Clippy's World"), ('mods', 'X'):
                 f = Path(d)/folder/'zombie_x.ff'; f.parent.mkdir(); f.with_name('mod.ff').write_bytes(b'')
                 self.assertEqual(blackops.own_title(f), title)
+            f.with_name('mod.arena').write_text('{\n\tmap\t"zombie_x"\n\tlongname\t"KOWMOD_ZOMBIE_X_CAPS"\n}\n')      # a text no file has
+            self.assertEqual(blackops.own_title(f), 'X')
 
 
 class BlackOpsLoading(unittest.TestCase):
