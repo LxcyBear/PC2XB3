@@ -89,6 +89,11 @@ static class Program
     }
     const int HeaderSize = 0x13C;
 
+    // The game reads a zone through a ring buffer of 0x60000 bytes. When the four bytes of a block's size would cross
+    // its end, the game skips what is left and reads the size at the start of the buffer.
+    const int Ring = 0x60000;
+    static int SkipToSize(long pos) => Ring - pos % Ring < 4 ? (int)(Ring - pos % Ring) : 0;
+
     static int Main(string[] args)
     {
         if (args.Length == 3 && args[0] == "decode") return Decode(args[1], args[2]);
@@ -109,7 +114,7 @@ static class Program
         using var o = output == null ? Stream.Null : File.Create(output);
         int pos = HeaderSize, block = 0;
         long total = 0;
-        while (pos + 4 <= d.Length)
+        while ((pos += SkipToSize(pos)) + 4 <= d.Length)
         {
             int n = BinaryPrimitives.ReadInt32BigEndian(d.AsSpan(pos));
             if (n == 0) break;
@@ -188,10 +193,11 @@ static class Program
             Salsa20.Crypt(Key, iv.Iv(s), data);
             iv.Advance(s, plain);
             BinaryPrimitives.WriteInt32BigEndian(size, data.Length);
+            o.Write(new byte[SkipToSize(o.Position)]);
             o.Write(size); o.Write(data);
             pos += n;
         }
-        o.Write(new byte[4]);                                   // end marker
+        o.Write(new byte[SkipToSize(o.Position) + 4]);          // end marker
         // The reader fetches one more block for each stream after the last one, and must find a zero length there:
         // like stock, end with 64 zero bytes, then pad to 32. With fewer it reads stale buffer data as lengths.
         o.Write(new byte[64]);

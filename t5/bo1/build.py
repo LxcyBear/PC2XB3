@@ -49,6 +49,14 @@ TECHSET_STANDINS = {
     'wc_l_sm_b0c0n0s0sc0x0': 'wc_l_sm_b0c0n0s0x0',
     'mc_sw4_3d_unlit_flicker_alpha': 'mc_unlit_blend',      # glowing gun sights, which then glow steadily
     'wc_effect': 'wc_unlit_blend',
+    'mc_effect_add_nofog': 'mc_unlit_add',
+    'mc_l_b0c0n0': 'mc_l_sm_b0c0n0',
+    'mc_ambient_r0c0_dfoliage': 'mc_ambient_t0c0_dfoliage',
+    'mc_sm_treecanopy_spec': 'mc_sm_treecanopy',
+    'mc_sm_treecanopy_sway_spec': 'mc_sm_treecanopy_sway',
+    'mc_sw4_3d_neon_sign_transparent': 'mc_sw4_3d_neon_sign',
+    'mc_sw4_3d_schematic_screen': 'mc_sw4_3d_schematic_screen_transparent',
+    'mc_ui3d_wndb': 'mc_ui3d_wnda',
 }
 # A stand-in finds its textures by the hash of their names. (PC technique set, hash) -> (hash, first letter) of its own.
 COLOR_MAP = 0xa0ab1041, ord('c')
@@ -118,11 +126,25 @@ def script_text(a, order):
     return text
 
 
+def drop_partners(gun, known, note):
+    """The game stops when a gun names an alternate or left hand gun that no zone has. (A PC author can leave one in the
+    iwd as text, which the console cannot read.) Such a gun is kept without its partner."""
+    definition = gun.child(8)
+    for s, at, flag in (gun, 0x14, None), (definition, 0x590, 0x56a):      # altWeapon; the dual wield name and its flag
+        r = next((r for r in s.refs if r.at == at), None)
+        name = s.string(at).decode('latin1') if r else ''
+        if not name or known(name.lower()): continue
+        r.target, r.delta = replace(r.target, data=b'\0', size=1, count=1, refs=[], owner=None), 0
+        if flag: s.data = bytes(s.data[:flag]) + b'\0' + bytes(s.data[flag+1:])
+        note(name)
+
+
 class Build:
     def __init__(self, pcs, stock, textures, base=(), from_stock=(), complete_from=None, loose_scripts=(), sounds=None, name='map', shaders=()):
         self.shaders = list(shaders)      # (zone, layout) of more stock zones, opened only for technique sets
         self.pcs, self.stock, self.name = pcs, stock, name
         self.loose_scripts = loose_scripts
+        self.lone_guns = []              # (gun, the partner it named) for guns whose partner no zone has
         self.own_scripts = {}             # the map's versions of scripts a base zone has: name -> text
         self.complete_from = complete_from
         if complete_from is not None and getattr(complete_from, 'scripts', None):
@@ -266,9 +288,16 @@ class Build:
             for d in asset_refs(c): visit(d, depth + 1)
             roots.append(c)
         for z in self.pcs:
-            for a in z.roots: visit(a)
+            for a in z.roots:
+                # The console has its own menus and HUD. A PC map's are laid out for a mouse, and their records differ.
+                if KINDS[a.kind] in ('menulist', 'menu'): self.log['PC menu left out'] += 1
+                else: visit(a)
         for a in self.loose_rawfiles(by_id):
             visit(a); self.log['script from iwd'] += 1
+        guns = {c.name.lstrip(',').lower() for c in roots if KINDS[c.kind] == 'weapon' and not c.external}
+        for c in roots:
+            if KINDS[c.kind] == 'weapon' and not c.external and not c.zone.xenon:
+                drop_partners(c.header, lambda n: n in guns or self.in_base(c.kind, n), lambda n: self.lone_guns.append((c.name, n)))
         if self.complete_from is not None:
             # Testing against a stock map: add every stock asset the build lacks (the console's own configstring
             # table among them), and drop the converted PC configstring table it replaces.
@@ -466,6 +495,8 @@ def main(argv):
     if a.summary:
         lines = []
         own, silent = b.sounds.log.get("the map's own sounds", 0), b.sounds.silent
+        if b.log['PC menu left out']: lines.append(f"{b.log['PC menu left out']} of the map's own menus are left out: they are made for the PC")
+        if b.lone_guns: lines.append(f"{len(b.lone_guns)} guns lost their left hand or alternate gun, which the map's files lack: " + ', '.join(g for g, _ in b.lone_guns[:4]) + (' and more' if len(b.lone_guns) > 4 else ''))
         if b.own_scripts: lines.append(f"{len(b.own_scripts)} of the game's scripts are replaced by the map's own")
         if own: lines.append(f"{own} of the map's own sounds were converted")
         if silent and not b.sounds.encoder:

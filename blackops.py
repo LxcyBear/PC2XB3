@@ -19,7 +19,7 @@ OBSERVERS = T5/'schema/prebuilt'
 # Zones the game loads before every zombies map, then the ones that lend compiled shaders and stock assets.
 BASE = ('common_zombie', 'code_post_gfx')
 STOCK = ('zombie_pentagon', 'zombie_theater', 'flashpoint', 'mp_duga')
-SHADERS = ('mp_hanoi', 'mp_crisis', 'common_mp', 'mp_radiation', 'int_escape', 'mp_russianbase', 'creek_1', 'rebirth')      # opened for a map with shaders the others lack
+SHADERS = ('mp_hanoi', 'mp_crisis', 'common_mp', 'mp_radiation', 'int_escape', 'mp_russianbase', 'creek_1', 'rebirth', 'pow')      # opened for a map with shaders the others lack
 # The console plays <map>_load.bik while a map loads and waits forever without one. This one is for maps with
 # no movie or picture of their own.
 LOADING = 'zombie_theater_load.bik'
@@ -35,10 +35,11 @@ DLC = {'zombie_moon.ff': 'img_dlc5.pak', **{f'zombie_cod5_{n}.ff': 'img_dlc1.pak
 ENCODER = 'bo1-encoder.exe'         # made from the SDK by setup: World at War's stream encoder with 8 KB blocks
 NO_SOUND = ("warning: without the Xbox 360 SDK, the map authors' own sounds are silent. Stock sounds still work. "
             'Run setup again with --sdk to include them')
-# Unpacked size in MB of the largest map's PC fast files that has run, in Xenia (The Pickle Tower).
-PROVEN = 176
-# The memory in MB the game sets aside for a converted map. 135 has loaded in Xenia, and 141 ran out of memory.
-MEMORY = 135
+# Unpacked size in MB of the largest map's PC fast files that has run, in Xenia (Buros der Toten).
+PROVEN = 192
+# The most memory in MB a converted map has needed and still run, in Xenia (Steve's House). CoD Xe makes the room: without
+# its smaller first streaming buffer the game has about 137.
+MEMORY = 151
 
 
 PROJECTS = (T5/'T5Zone', ROOT/'tools/source-driven/TextureEncode')

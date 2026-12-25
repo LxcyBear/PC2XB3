@@ -5,6 +5,10 @@
 - PC2XB3 starts by asking which game your maps are from: **World at War** or **Black Ops**. Each has its own menu, folders and settings, and **Change Game** goes back
 - Black Ops zombie maps can be converted, for CoD Xe's Black Ops module. A map's own sounds need the Xbox 360 SDK, as for World at War. Large maps fit by streaming their pictures and long sounds from disc. Perks and other things from the downloadable maps get their pictures from your own copy of Rezurrection, if you have it. A map's own versions of the game's scripts are kept, in its `scripts` folder, so its doors, perks and counters work. This is new: three maps have been played on a real console, the rest only in Xenia. Maps keep their own loading screen, as a still picture when the author's movie is too heavy for the console
 - `pc2xb3-cli bo1 setup`, `check`, `list` and `convert` do the same on the command line
+- Black Ops: a map whose file happened to have a block's length across the edge of the game's read buffer crashed while loading (3D Cinema). The file is now padded there, as the game expects
+- Black Ops: a map's own PC menus are left out instead of stopping the conversion (Büros der Toten, 3D Cinema)
+- Black Ops: a gun whose left hand or alternate gun is not in the map's files is kept without it, instead of stopping the game
+- Black Ops: large uncompressed pictures are made smaller too. Lost Offices needs 127 MB instead of 144
 
 ## 0.1.0-beta.5
 

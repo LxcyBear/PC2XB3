@@ -275,7 +275,7 @@ class TextureSource:
                 self.missing.append((name, str(e)))
                 w, h, fmt, levels, cube, linear = placeholder(name)
         stream = self.pack is not None and name.lower() in self.streamed and not cube
-        too_large = self.max_size and max(w, h) > self.max_size and fmt in COMPRESSED and not cube
+        too_large = self.max_size and max(w, h) > self.max_size and fmt in CAN_ADD_LEVELS and not cube
         if (stream or too_large) and levels == 1 and fmt in CAN_ADD_LEVELS and min(w, h) >= 64 and not (w & w-1 or h & h-1):
             levels, linear = add_levels(w, h, fmt, linear)
         limit = min(self.max_size or MAX_STREAMED, MAX_STREAMED) if levels > 1 else self.max_size
@@ -309,7 +309,7 @@ class TextureSource:
             for i, row in enumerate(reversed(rows)): struct.pack_into('>4HI', x, 84 + 12*i, *row)
             x[144] = len(rows); x[145] = b[11] & 63         # track: only groups images
             return replace(s, data=bytes(x), size=156, width=156, refs=names)
-        self.resident[s] = len(pixels), max(w, h), levels > 1 or fmt in COMPRESSED and not cube and min(w, h) >= 64 and not (w & w-1 or h & h-1)
+        self.resident[s] = len(pixels), max(w, h), levels > 1 or fmt in CAN_ADD_LEVELS and not cube and min(w, h) >= 64 and not (w & w-1 or h & h-1)
         px = Span('unsigned char', PIXEL_BLOCK, PIXEL_ALIGN, len(pixels), 1, len(pixels), pixels)
         refs = [*names, Ref(72, px)]     # loader order: name, then pixels
         return replace(s, data=bytes(x), size=156, width=156, refs=refs)

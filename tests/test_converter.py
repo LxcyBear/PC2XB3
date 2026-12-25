@@ -166,6 +166,43 @@ class BlackOps(unittest.TestCase):
             for n in ('mod', 'zombie_x', 'zombie_x_patch', 'other'): (Path(d)/(n + '.ff')).touch()
             self.assertEqual([f.stem for f in blackops.sources(Path(d)/'zombie_x.ff')], ['zombie_x_patch', 'zombie_x', 'mod'])
 
+    @unittest.skipIf(blackops.unbuilt(), 'needs T5Zone, which setup builds')
+    def test_block_lengths_do_not_cross_the_read_buffer(self):
+        import os, random, subprocess
+        ring, noise, amount = 0x60000, random.Random(1).randbytes(0xBFC0*12), 20000
+        env = {**os.environ, 'T5_ZONE_KEY': '11'*32}
+        run = lambda *a: subprocess.run([str(blackops.zone_tool()), *map(str, a)], env=env, check=True, capture_output=True)
+        with tempfile.TemporaryDirectory() as d:
+            zone, ff, back = (Path(d)/n for n in ('a.zone', 'a.ff', 'b.zone'))
+            for _ in range(20):         # change how much of one piece compresses until a length lands on the edge
+                data = bytes(36) + noise[:amount] + bytes(0xBFC0 - amount) + noise[0xBFC0:]
+                zone.write_bytes(struct.pack('>I', len(data) - 36) + data[4:]); run('encode', zone, ff, 'test')
+                out, at, near = ff.read_bytes(), 0x13C, ring
+                while at < ring + 0xC000:
+                    if ring - 4 < at < ring: break
+                    if abs(at + 2 - ring) < abs(near): near = at + 2 - ring
+                    at += 4 + struct.unpack_from('>I', out, at)[0]
+                else: amount -= near; continue
+                break
+            else: self.fail('no length reached the edge')
+            self.assertEqual(out[at:ring], bytes(ring - at))
+            self.assertTrue(0 < struct.unpack_from('>I', out, ring)[0] < 0xC000)
+            run('decode', ff, back); self.assertEqual(back.read_bytes(), zone.read_bytes())
+
+    def test_a_gun_without_its_partner_is_kept(self):
+        from bo1.build import drop_partners
+        from bo1.graph import Ref, Span
+        text = lambda s: Span('XString', 4, 1, len(s) + 1, 1, len(s) + 1, s + b'\0')
+        def gun(alt, left):
+            body = Span('WeaponDef', 4, 4, 1, 0x600, 0x600, bytes(0x56a) + b'\1' + bytes(0x95), refs=[Ref(0x590, text(left))])
+            return Span('WeaponVariantDef', 4, 4, 1, 0x20, 0x20, bytes(0x20), refs=[Ref(8, body), Ref(0x14, text(alt))])
+        lost, g = [], gun(b'gl_zm', b'tmplh_zm')
+        drop_partners(g, {'gl_zm'}.__contains__, lost.append)
+        self.assertEqual((lost, g.string(0x14), g.child(8).string(0x590), g.child(8).data[0x56a]), (['tmplh_zm'], b'gl_zm', b'', 0))
+        lost, g = [], gun(b'', b'tmplh_zm')
+        drop_partners(g, {'tmplh_zm'}.__contains__, lost.append)
+        self.assertEqual((lost, g.child(8).data[0x56a]), ([], 1))
+
     def test_collision_tree_children_keep_their_order(self):
         from bo1.fields import convert
         out = convert('cLeafBrushNode_s', struct.pack('<BxhIffHH', 1, 0, 0x8033601, 283.5, 894.0, 70, 256))
