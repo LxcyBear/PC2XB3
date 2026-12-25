@@ -21,7 +21,7 @@ PC2XB3 asks which game your maps are from when it starts. Everything below is ab
 ## Convert a map
 
 1. Download `PC2XB3-<version>-windows.zip` (or `-linux.tar.gz`) from [Releases](https://github.com/LxcyBear/PC2XB3/releases) and unpack it. Nothing needs to be installed.
-2. Open `PC2XB3.exe` (`PC2XB3` on Linux), pick **World at War**, choose your two game folders and press **Configure Tool**. This is needed once and takes a few minutes. Your game files are only read. A red X beside a folder means that something is missing. Point at it to see what, and what to do.
+2. Open `PC2XB3.exe` (`PC2XB3` on Linux), pick **World at War**, choose your two game folders and press **Configure Tool**. This is needed once and takes a few minutes. Your game files are only read. A red X beside a folder means that files are missing. Point at it for the list.
 3. Press **Add maps** and choose the PC map's mod folder, or a folder with several. Keep the mod folder complete. An icon shows whether each map fits on a real console. Point at it for the reason:
    - ✔ green: should fit
    - ⚠ yellow: may be too large. It is converted, but may run out of memory on a console

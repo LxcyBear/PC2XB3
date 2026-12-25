@@ -115,7 +115,7 @@ class Menu(ttk.Frame):
             entry.bind('<FocusIn>', lambda _, h=hint: self.say(h))
             for event in ('<FocusOut>', '<Return>'): entry.bind(event, lambda _: self.look())
             self.marks[key] = mark = ttk.Label(self.setup); mark.grid(row=row, column=3, padx=(0, 8))
-            mark.bind('<Enter>', lambda e, k=key, l=label: self.explain(e, k, l)); mark.bind('<Leave>', lambda _: self.show_tip())
+            mark.bind('<Enter>', lambda e, k=key: self.list_missing(e, k)); mark.bind('<Leave>', lambda _: self.show_tip())
         self.setup.columnconfigure(1, weight=1)
         foot = ttk.Frame(self.setup); foot.grid(row=len(self.game.folders), column=0, columnspan=4, sticky='ew', padx=8, pady=6)
         self.configured = tk.Label(foot, font=('Segoe UI', 9, 'bold')); self.configured.pack(side='left')
@@ -198,22 +198,19 @@ class Menu(ttk.Frame):
         y = event.y_root + 18 if event.y_root + 18 + h <= bottom else event.y_root - 8 - h
         self.tip.geometry(f'+{x}+{y}')
 
-    def explain(self, event, key, label):
-        """Say what a prerequisite is missing, and what to do about it."""
-        need = self.need(label)
-        if not need: return
-        gone = self.tool.missing_files(key, Path(self.paths[key].get())) if need[1] == 'MISSING' and self.paths[key].get() else []
-        text = f'{len(gone)} missing file{"s" * (len(gone) > 1)}:\n' + '\n'.join(f'\u2022 {name}  -  {where}' for name, where in gone) if gone else need[2] or 'found'
-        self.show_tip(event, f'{need[0]}: {text}' + (f'\n\nWhat to do: {need[3]}' if need[3] else ''))
+    def missing(self, key):
+        """(file, where it comes from) for what the chosen folder of a row lacks."""
+        path = self.paths[key].get()
+        return self.tool.missing_files(key, Path(path)) if path else []
 
-    def need(self, label):
-        """The prerequisite that a folder's row stands for."""
-        return next((n for n in self.needs if n[0] == label.removesuffix(' (optional)')), None)
+    def list_missing(self, event, key):
+        gone = self.missing(key)
+        self.show_tip(event, gone and f'Missing files ({len(gone)}):\n' + '\n'.join(f'\u2022 {name}  -  {where}' for name, where in gone))
 
     def blocked(self, item):
         """Why a map can't be converted: something setup lacks, its own files, its size, or how the last try ended."""
         if item in self.converted: return []
-        out = [f'{name}: {detail}. {fix}' for name, state, detail, fix in self.needs if state == 'MISSING'] + self.problems[item]
+        out = [f'{name}: {detail}' for name, state, detail in self.needs if state == 'MISSING'] + self.problems[item]
         if self.sizes[item][0] == 'TOO LARGE' and not self.force.get() and not self.problems[item]:
             out.append(f'It is too large for the console.{self.sizes[item][2].partition(".")[2]}. Tick Convert Incompatible Maps Anyways to convert it for Xenia')
         return out + self.reasons.get(item, [])
@@ -225,21 +222,18 @@ class Menu(ttk.Frame):
         self.log.insert('end', '\n'); self.log.see('end'); self.log.config(state='disabled')
 
     def look(self):
-        """Look for everything needed to convert maps, and mark each folder with what was found."""
+        """Look for everything needed to convert maps, and mark the folders that lack files."""
         self.needs = list(self.tool.prerequisites({k: Path(v.get()) for k, v in self.paths.items() if v.get()}))
-        for k, label, _ in self.game.folders:
-            need = self.need(label); self.marks[k].config(image=self.icons[{'MISSING': 'TOO LARGE'}.get(need[1], need[1])] if need else '')
+        for k in self.marks: self.marks[k].config(image=self.icons['TOO LARGE'] if self.missing(k) else '')
         missing = [n[0] for n in self.needs if n[1] == 'MISSING']
         text = 'Status: Configured' if not missing else 'Status: Not configured' if missing == ['Setup'] else 'Status: Not configured. Missing: ' + ', '.join(n for n in missing if n != 'Setup')
         self.configured.config(text=text, fg='#d32f2f' if missing else '#2e9e3f'); self.bars.later()
         return not missing
 
     def check(self):
-        """Show in the console whether everything needed to convert maps is there, and how to get what is not."""
+        """Show in the console whether everything needed to convert maps is there."""
         self.print('Checking prerequisite status...'); ok = self.look()
-        for name, state, detail, fix in self.needs:
-            self.print(f'  {name}: ', state, detail)
-            if fix: self.print(f'    What to do: {fix}')
+        for name, state, detail in self.needs: self.print(f'  {name}: ', state, detail)
         self.print('Done. Ready to convert.' if ok else f'Please configure PC2XB3 for {self.game.name} to get started.')
 
     # ---- buttons
@@ -279,7 +273,7 @@ class Menu(ttk.Frame):
         self.look(); missing = [n for n in self.needs if n[1] == 'MISSING' and n[0] != 'Setup']
         if missing:
             self.check()
-            messagebox.showwarning('PC2XB3', 'Setup cannot start yet. This is missing:\n\n' + '\n\n'.join(f'{name}: {detail}\nWhat to do: {fix}' for name, _, detail, fix in missing)); return
+            messagebox.showwarning('PC2XB3', 'Setup cannot start yet. This is missing:\n\n' + '\n\n'.join(f'{name}: {detail}' for name, _, detail in missing)); return
         args = ['setup']
         for k, _, _ in self.game.folders:
             if self.paths[k].get(): args += ['--' + k.replace('_', '-'), self.paths[k].get()]

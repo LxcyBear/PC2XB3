@@ -9,7 +9,7 @@ import hashlib, json, os, re, shutil, struct, sys, zlib
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import pc2xb3
-from pc2xb3 import AUDIO, EXE, ROOT, arena_title, file_hash, find_sdk, lacking, maps_in, missing_for_setup, nearby, run, script, stop, tell, unpacked
+from pc2xb3 import AUDIO, EXE, ROOT, arena_title, file_hash, find_sdk, maps_in, missing_for_setup, run, script, stop, tell, unpacked
 
 T5 = ROOT/'t5'
 CONFIG = ROOT/'pc2xb3-bo1.json'
@@ -73,38 +73,28 @@ def missing_files(key, folder):
     """(file, where it comes from) for every file that a chosen folder lacks. key is the folder's name in FOLDERS."""
     names, where = dict(pc=(['BlackOps.exe'], 'the PC game'), xbox=([n + '.ff' for n in BASE + STOCK + SHADERS] + [LOADING], 'the game disc'),
                         dlc=([*DLC, *dict.fromkeys(DLC.values())], 'DLC: Rezurrection')).get(key, ([], ''))
-    return [(n, where) for n in names if not (folder/n).is_file()]
+    gone = [(n, where) for n in names if not (folder/n).is_file()]
+    return gone + ([('main/*.iwd', where)] if key == 'pc' and not any((folder/'main').glob('*.iwd')) else [])
 
 
-def pc_game(folder):
-    if not folder: return 'folder not chosen', 'Press Browse and choose the folder that holds BlackOps.exe, main and zone'
-    bad = lacking(folder, ['BlackOps.exe'])
-    if not bad: return ('', '') if list((folder/'main').glob('*.iwd')) else (f'not found in {folder}: main/*.iwd, the game\'s textures and sounds', 'Verify the game\'s files in Steam, or install it again')
-    right = nearby(folder, 'BlackOps.exe')
-    return bad, f'The right folder looks like {right}. Press Browse and choose that one' if right else 'This is not the Black Ops folder. Choose the one that holds BlackOps.exe, main and zone'
-
-
-def xbox_game(folder):
-    if not folder: return 'folder not chosen', 'Press Browse and choose the folder of the extracted Xbox 360 game, with default.xex and common_zombie.ff'
-    bad = lacking(folder, [n + '.ff' for n in BASE + STOCK + SHADERS] + [LOADING])
-    if not bad: return '', ''
-    if (folder/'common_zombie.ff').is_file(): return bad, 'The game was not extracted completely. Extract the disc again'
-    right = nearby(folder, 'common_zombie.ff')
-    if right: return bad, f'The right folder looks like {right}. Press Browse and choose that one'
-    if folder.is_dir() and any(p.suffix.lower() == '.iso' for p in folder.iterdir()): return bad, 'This folder has a disc image (.iso). Extract it first, then choose the folder with default.xex and common_zombie.ff'
-    return bad, 'This is not the extracted Xbox 360 game. Choose the folder with default.xex and common_zombie.ff. The PC version\'s files do not work here'
+def lacking(key, folder):
+    """What the chosen folder lacks, in words, or '' when every file is there."""
+    if not folder: return 'folder not chosen'
+    if not folder.is_dir(): return f'this folder does not exist: {folder}'
+    gone = missing_files(key, folder)
+    return gone and 'not found: ' + ', '.join(f'{name} ({where})' for name, where in gone) or ''
 
 
 def prerequisites(paths):
-    """(name, 'OK', 'MISSING' or 'WARNING', detail, what to do) for everything a conversion needs. paths may lack entries."""
-    def need(name, bad, fix='', fine=''): return name, 'MISSING' if bad else 'OK', bad or fine, fix if bad else ''
+    """(name, 'OK', 'MISSING' or 'WARNING', detail) for everything a conversion needs. paths may lack entries."""
+    def need(name, bad, fine=''): return name, 'MISSING' if bad else 'OK', bad or fine
     pc, xbox, key, dlc, sdk = (paths.get(k) for k in ('pc', 'xbox', 'key', 'dlc', 'sdk'))
-    found = [need('Converter tools', *pc2xb3.tools_missing((('PIL', 'Pillow'),), ['node'] + (['dotnet'] if unbuilt() else []), [OBSERVERS/n for n in ('T5.wasm', 'T5Xenon.wasm')])),
-             need('PC Black Ops', *pc_game(pc), str(pc)), need('Xbox 360 Black Ops', *xbox_game(xbox), str(xbox))]
+    found = [need('Converter tools', pc2xb3.tools_missing((('PIL', 'Pillow'),), ['node'] + (['dotnet'] if unbuilt() else []), [OBSERVERS/n for n in ('T5.wasm', 'T5Xenon.wasm')])),
+             need('PC Black Ops', lacking('pc', pc), str(pc)), need('Xbox 360 Black Ops', lacking('xbox', xbox), str(xbox))]
     bad = 'file not chosen' if not key else f'not found: {key}' if not key.is_file() else '' if read_key(key) else 'the file must hold the 64 character key and nothing else'
-    found.append(need('Zone key file', bad, 'Press Browse and choose a text file with only the 64 character key (0-9 and A-F) in it'))
-    if dlc: found.append(need('Rezurrection', lacking(dlc, [*DLC, *dict.fromkeys(DLC.values())]), 'Choose the folder of the extracted Xbox 360 Rezurrection download, or leave the box empty', str(dlc)))
-    else: found.append(('Rezurrection', 'WARNING', 'not chosen, so perks and other things from the downloadable maps have plain pictures', 'Optional. Choose the folder of your extracted Xbox 360 Rezurrection download'))
+    found.append(need('Zone key file', bad))
+    if dlc: found.append(need('Rezurrection', lacking('dlc', dlc), str(dlc)))
+    else: found.append(('Rezurrection', 'WARNING', 'not chosen, so perks and other things from the downloadable maps have plain pictures'))
     found.append(pc2xb3.sound_encoder(sdk, (AUDIO/ENCODER).is_file(), 'silent'))
     used = settings() if CONFIG.exists() else {}
     if not used: bad = 'not done yet'
@@ -112,7 +102,7 @@ def prerequisites(paths):
     elif os.path.normcase(dlc or '') != os.path.normcase(used.get('dlc', '')): bad = 'the Rezurrection folder has changed since the last setup'
     elif unbuilt() or not all((used['xbox']/(n + '.ff')).is_file() and all(p.is_file() for p in stock_files(used['xbox']/(n + '.ff'))) for n in BASE + STOCK + SHADERS): bad = 'not complete'
     else: bad = ''
-    yield from pc2xb3.finish(found, need('Setup', bad, 'Press Configure Tool'))
+    yield from pc2xb3.finish(found, need('Setup', bad))
 
 
 def map_problems(f):
@@ -190,9 +180,8 @@ def setup(args):
 
 def check(_):
     missing = 0
-    for name, state, detail, fix in prerequisites(dict(settings() if CONFIG.exists() else {}, sdk=find_sdk())):
+    for name, state, detail in prerequisites(dict(settings() if CONFIG.exists() else {}, sdk=find_sdk())):
         print(f'{name}: {state}' + (f' ({detail})' if detail else '')); missing += state == 'MISSING'
-        if fix: print(f'  -> {fix}')
     if missing: stop('not ready')
     print('PC2XB3', pc2xb3.VERSION, 'is ready for Black Ops')
 

@@ -177,15 +177,6 @@ def optional(family, files):
     if todo: script(TOOLS/'index_zones.py', family, *todo)
 
 
-def lacking(folder, names):
-    """What a chosen folder lacks, in full, or '' when every file is there."""
-    if not folder.is_dir(): return f'this folder does not exist: {folder}'
-    gone = [n for n in names if not (folder/n).is_file()]
-    if not gone: return ''
-    if len(gone) == len(names) > 1: return f'none of the {len(names)} files needed are in {folder}, for example {names[0]}'
-    return f'not found in {folder}: ' + ', '.join(gone)
-
-
 PACKS = dict(asylum='Map Pack 1 (Verruckt)', sumpf='Map Pack 2 (Shi No Numa)', factory='Map Pack 3 (Der Riese)')
 
 
@@ -201,15 +192,16 @@ def missing_files(key, folder):
     return []
 
 
-def nearby(folder, probe):
-    """The folder that was probably meant: the one above or below the chosen folder that has the file."""
-    try: places = [folder.parent, folder.parent.parent, *sorted(p for p in folder.iterdir() if p.is_dir())]
-    except OSError: places = [folder.parent]
-    return next((p for p in places if (p/probe).is_file()), None)
+def lacking(key, folder):
+    """What the chosen folder lacks, in words, or '' when every file is there."""
+    if not folder: return 'folder not chosen'
+    if not folder.is_dir(): return f'this folder does not exist: {folder}'
+    gone = missing_files(key, folder)
+    return gone and 'not found: ' + ', '.join(f'{name} ({where})' for name, where in gone) or ''
 
 
 def tools_missing(modules, programs, files):
-    """Parts of the converter itself that are not there, and what to do about it."""
+    """Parts of the converter itself that are not there."""
     path = str(ROOT/'bin') + os.pathsep + os.environ.get('PATH', '')
     gone = [t for t in programs if not shutil.which(t, path=path)] + [f.name for f in files if not f.is_file()]
     if not FROZEN:
@@ -218,92 +210,54 @@ def tools_missing(modules, programs, files):
         if importlib.util.find_spec('PIL'):
             import PIL
             if tuple(map(int, PIL.__version__.split('.')[:2])) < (11, 2): gone.append('Pillow 11.2 or newer')
-    fix = 'Download PC2XB3 again and unpack the whole archive. If files disappear afterwards, look in your antivirus program' if FROZEN else \
-          'Run pip install -r requirements.txt, and install the programs that are named here'
-    return ('not found: ' + ', '.join(gone), fix) if gone else ('', '')
-
-
-def pc_game(folder):
-    if not folder: return 'folder not chosen', 'Press Browse and choose the folder that holds CoDWaW.exe, main and zone'
-    bad = lacking(folder, [f'zone/english/{n}.ff' for n in PC_FILES])
-    if not bad: return ('', '') if list((folder/'main').glob('*.iwd')) else (f'not found in {folder}: main/*.iwd, the game\'s textures and sounds', 'Verify the game\'s files in Steam, or install it again')
-    right = nearby(folder, 'zone/english/common.ff')
-    if right: return bad, f'The right folder looks like {right}. Press Browse and choose that one'
-    others = sorted(p.parent.name for p in folder.glob('zone/*/common.ff') if p.parent.name.lower() != 'english')
-    if others: return bad, f'This copy of the game is in another language ({", ".join(others)}). PC2XB3 needs the English one. In Steam, change the language of the game to English'
-    if (folder/'CoDWaW.exe').is_file() or (folder/'zone').is_dir(): return bad, 'Verify the game\'s files in Steam, or install it again in English'
-    return bad, 'This is not the World at War folder. Choose the one that holds CoDWaW.exe, main and zone'
-
-
-def xbox_game(folder):
-    if not folder: return 'folder not chosen', 'Press Browse and choose the folder of the extracted Xbox 360 game, with default.xex and common.ff'
-    names = [n + '.ff' for n in XBOX_FILES]; bad = lacking(folder, names)
-    if not bad: return '', ''
-    right = nearby(folder, 'common.ff')
-    if right and not (folder/'common.ff').is_file(): return bad, f'The right folder looks like {right}. Press Browse and choose that one'
-    if not (folder/'common.ff').is_file():
-        if folder.is_dir() and any(p.suffix.lower() == '.iso' for p in folder.iterdir()): return bad, 'This folder has a disc image (.iso). Extract it first, then choose the folder with default.xex and common.ff'
-        return bad, 'This is not the extracted Xbox 360 game. Choose the folder with default.xex and common.ff. The PC version\'s files do not work here'
-    gone = [n for n in names if not (folder/n).is_file()]
-    maps = [n for n in gone if n.startswith(('nazi_zombie_asylum', 'nazi_zombie_sumpf', 'nazi_zombie_factory'))]
-    fixes = []
-    packs = {origin(n): [m for m in maps if origin(m) == origin(n)] for n in maps}
-    if maps: fixes.append('; '.join(f'{", ".join(files)}: from {pack}' for pack, files in packs.items()) + f'. Extract your download and copy its .ff files into {folder}')
-    if len(gone) > len(maps): fixes.append('The game was not extracted completely. Extract the disc again')
-    return bad, '. '.join(fixes)
-
-
-def codxe_file(patch):
-    if patch and patch.is_file(): return '', ''
-    return (f'not found: {patch}' if patch else 'file not chosen'), 'Press Browse and choose patch.ff in the zone folder of the CodXe version you play with. That folder is beside usermaps'
+    return gone and 'not found: ' + ', '.join(gone) or ''
 
 
 def prerequisites(paths):
-    """(name, 'OK', 'MISSING' or 'WARNING', detail, what to do) for everything a conversion needs. paths may lack entries."""
-    def need(name, bad, fix='', fine=''): return name, 'MISSING' if bad else 'OK', bad or fine, fix if bad else ''
+    """(name, 'OK', 'MISSING' or 'WARNING', detail) for everything a conversion needs. paths may lack entries."""
+    def need(name, bad, fine=''): return name, 'MISSING' if bad else 'OK', bad or fine
     pc, xbox, patch, sdk = (paths.get(k) for k in ('pc', 'xbox', 'codxe_patch', 'sdk'))
-    found = [need('Converter tools', *tools_missing((('PIL', 'Pillow'), ('av', 'PyAV')), ['node'] + ([] if ready_made() else ['dotnet']), [PREBUILT/n for n in ('T4.wasm', 'T4Xenon.wasm')])),
-             need('PC World at War', *pc_game(pc), str(pc)), need('Xbox 360 World at War', *xbox_game(xbox), str(xbox)), need('CodXe patch.ff', *codxe_file(patch), str(patch))]
+    found = [need('Converter tools', tools_missing((('PIL', 'Pillow'), ('av', 'PyAV')), ['node'] + ([] if ready_made() else ['dotnet']), [PREBUILT/n for n in ('T4.wasm', 'T4Xenon.wasm')])),
+             need('PC World at War', lacking('pc', pc), str(pc)), need('Xbox 360 World at War', lacking('xbox', xbox), str(xbox)),
+             need('CodXe patch.ff', 'file not chosen' if not patch else '' if patch.is_file() else f'not found: {patch}', str(patch))]
     if patch and patch.is_file() and not patch.with_name('patch_ui.ff').is_file():
-        found.append(('CodXe patch_ui.ff', 'WARNING', 'not beside patch.ff, so map pictures are made for the newest CodXe', f'Copy patch_ui.ff from the same CodXe version into {patch.parent}'))
+        found.append(('CodXe patch_ui.ff', 'WARNING', 'not beside patch.ff, so map pictures are made for the newest CodXe'))
     found.append(sound_encoder(sdk, not missing_encoders(), 'left out'))
-    if os.name != 'nt' and (not missing_encoders() or sdk) and not shutil.which('wine'): found.append(need('Wine', 'not found', "Install Wine. The map authors' own sounds need it on Linux"))
+    if os.name != 'nt' and (not missing_encoders() or sdk) and not shutil.which('wine'): found.append(need('Wine', "not found. The map authors' own sounds need it"))
     used = settings() if CONFIG.exists() else {}; known = index()
     wanted = [used['pc']/'zone/english'/(n + '.ff') for n in PC_FILES] + [used['xbox']/(n + '.ff') for n in XBOX_FILES] + [used['codxe_patch']] if used else []
     if not used: bad = 'not done yet'
     elif any(paths.get(k) and os.path.normcase(paths[k]) != os.path.normcase(v) for k, v in used.items()): bad = 'the folders have changed since the last setup'
     elif any('zone' not in known.get(str(f), {}) for f in wanted) or not all((SCHEMA/n).is_file() for n in ('T4.wasm', 'T4Xenon.wasm')): bad = 'not complete'
     else: bad = ''
-    yield from finish(found, need('Setup', bad, 'Press Configure Tool'))
+    yield from finish(found, need('Setup', bad))
 
 
 def sound_encoder(sdk, made, without):
     """The optional SDK, as a line of prerequisites."""
-    if made: return 'Xbox 360 SDK', 'OK', 'the sound encoder is ready', ''
-    if sdk and (sdk/'lib/x64/vs2010/xmaencoder.lib').is_file(): return 'Xbox 360 SDK', 'OK', str(sdk), ''
+    if made: return 'Xbox 360 SDK', 'OK', 'the sound encoder is ready'
+    if sdk and (sdk/'lib/x64/vs2010/xmaencoder.lib').is_file(): return 'Xbox 360 SDK', 'OK', str(sdk)
     why = f'lib/x64/vs2010/xmaencoder.lib is not in {sdk}' if sdk else 'not chosen'
-    return 'Xbox 360 SDK', 'WARNING', f"{why}, so the map authors' own sounds are {without}. Stock sounds still work", 'Optional. It is only needed for sounds that a map\'s author added, such as music, guns and voices, and only while Configure Tool runs. Install the Xbox 360 SDK with its Windows x64 libraries, then press Configure Tool'
+    return 'Xbox 360 SDK', 'WARNING', f"{why}, so the map authors' own sounds are {without}. Stock sounds still work"
 
 
 def finish(found, last):
-    """Setup comes last, and can only be done once nothing else is missing. Reading the game files needs room."""
+    """Setup comes last. Reading the game files for it needs room."""
     if last[1] == 'MISSING':
-        if any(f[1] == 'MISSING' for f in found): last = (*last[:3], 'First fix what is missing above, then press Configure Tool')
         free = shutil.disk_usage(ROOT).free / 2**30
-        if free < 10: found.append(('Disk space', 'WARNING', f'{free:.1f} GB free on the drive with PC2XB3, and setup and conversions need about 10 GB', f'Free some space, or move the PC2XB3 folder to another drive'))
+        if free < 10: found.append(('Disk space', 'WARNING', f'{free:.1f} GB free on the drive with PC2XB3, and setup and conversions need about 10 GB'))
     return [*found, last]
 
 
 def missing_for_setup(needs):
     """One readable block for everything that keeps setup from starting, or ''."""
-    return '\n'.join(f'  {name}: {detail}' + (f'\n    -> {fix}' if fix else '') for name, state, detail, fix in needs if state == 'MISSING' and name != 'Setup')
+    return '\n'.join(f'  {name}: {detail}' for name, state, detail in needs if state == 'MISSING' and name != 'Setup')
 
 
 def check(_):
     missing = 0
-    for name, state, detail, fix in prerequisites(dict(settings() if CONFIG.exists() else {}, sdk=find_sdk())):
+    for name, state, detail in prerequisites(dict(settings() if CONFIG.exists() else {}, sdk=find_sdk())):
         print(f'{name}: {state}' + (f' ({detail})' if detail else '')); missing += state == 'MISSING'
-        if fix: print(f'  -> {fix}')
     if missing: stop('not ready')
     print('PC2XB3', VERSION, 'is ready')
 

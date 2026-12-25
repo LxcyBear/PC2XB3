@@ -98,26 +98,18 @@ class Prerequisites(unittest.TestCase):
             d = Path(d); (d/'pc/zone/english').mkdir(parents=True); (d/'pc/main').mkdir(); (d/'pc/main/iw_00.iwd').touch()
             (d/'pc/zone/english/common.ff').touch()
             state = {n[0]: n for n in pc2xb3.prerequisites({'pc': d/'pc'})}
-            self.assertEqual(state['PC World at War'][1:3], ('MISSING', f'not found in {d/"pc"}: zone/english/code_post_gfx.ff'))
+            self.assertEqual(state['PC World at War'][1:3], ('MISSING', 'not found: zone/english/code_post_gfx.ff (the PC game, in English)'))
             self.assertEqual(state['Xbox 360 World at War'][1:3], ('MISSING', 'folder not chosen'))
-            self.assertTrue(all(n[3] for n in state.values() if n[1] == 'MISSING'), 'each says what to do')
             (d/'pc/zone/english/code_post_gfx.ff').touch()
             self.assertEqual({n[0]: n[1] for n in pc2xb3.prerequisites({'pc': d/'pc'})}['PC World at War'], 'OK')
-
-    def test_the_right_folder_is_suggested(self):
-        with tempfile.TemporaryDirectory() as d:
-            d = Path(d); (d/'zone/english').mkdir(parents=True); (d/'zone/english/common.ff').touch(); (d/'main').mkdir()
-            self.assertIn(f'looks like {d}.', pc2xb3.pc_game(d/'main')[1])
-            (d/'zone/english').rename(d/'zone/german')
-            self.assertIn('another language (german)', pc2xb3.pc_game(d)[1])
 
     def test_missing_downloadable_maps_are_explained(self):
         with tempfile.TemporaryDirectory() as d:
             d = Path(d)
             for n in pc2xb3.XBOX_FILES:
                 if n != 'nazi_zombie_sumpf': (d/(n + '.ff')).touch()
-            bad, fix = pc2xb3.xbox_game(d)
-            self.assertEqual(bad, f'not found in {d}: nazi_zombie_sumpf.ff'); self.assertIn('Map Pack 2 (Shi No Numa)', fix); self.assertEqual(pc2xb3.missing_files('xbox', d), [('nazi_zombie_sumpf.ff', 'DLC: Map Pack 2 (Shi No Numa)')]); self.assertNotIn('extracted completely', fix)
+            self.assertEqual(pc2xb3.missing_files('xbox', d), [('nazi_zombie_sumpf.ff', 'DLC: Map Pack 2 (Shi No Numa)')])
+            self.assertEqual(pc2xb3.lacking('xbox', d), 'not found: nazi_zombie_sumpf.ff (DLC: Map Pack 2 (Shi No Numa))')
 
 
 class MapProblems(unittest.TestCase):
@@ -216,7 +208,7 @@ class BlackOps(unittest.TestCase):
     def test_missing_files_are_named(self):
         with tempfile.TemporaryDirectory() as d:
             d = Path(d); (d/'main').mkdir(); (d/'main/iw_00.iwd').touch(); (d/'BlackOps.exe').touch()
-            state = {n: (s, t) for n, s, t, _ in blackops.prerequisites({'pc': d, 'xbox': d})}
+            state = {n: (s, t) for n, s, t in blackops.prerequisites({'pc': d, 'xbox': d})}
             self.assertEqual(state['PC Black Ops'][0], 'OK')
             self.assertEqual(state['Xbox 360 Black Ops'][0], 'MISSING'); self.assertIn('common_zombie.ff', state['Xbox 360 Black Ops'][1])
             self.assertEqual(state['Zone key file'], ('MISSING', 'file not chosen'))
