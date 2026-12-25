@@ -454,7 +454,8 @@ class Build:
             return orig_material(s, absent)
         enc.material = material
         seen = set()
-        for a in roots:
+        for i, a in enumerate(roots):
+            progress(20 + 60 * i // len(roots))
             todo = [a.header]
             while todo:
                 s = todo.pop()
@@ -496,15 +497,24 @@ class Build:
         if self.sounds: self.sounds.add_banks([a for a in roots if KINDS[a.kind] == 'sound' and not a.external and not a.zone.xenon])
         self.textures.streamed = self.streamable(roots)
         self.prepare(roots)
-        self.fit(roots)
+        progress(80); self.fit(roots)
         if self.sounds and self.sounds.pack_data: roots.insert(0, pack_index(self.pcs[0], self.name + '_snd', SOUND_PACK))
         if self.textures.pack and self.textures.pack.entries:
             roots.insert(0, pack_index(self.pcs[0], self.name, IMAGE_PACK))
             self.log['streamed images'] = len(self.textures.pack.first)
+        progress(90)
         w = Writer(self.enc.encode, resolve=lambda a: self.alias.get(a, a))
         data = w.finish(roots, self.enc.scripts, total_size=True)   # stock sizes count the delay data too
         self.log.update(KINDS[a.kind] for a in roots)
         return data
+
+
+def progress(percent):
+    """How much of this build is done, for the window."""
+    if os.environ.get('PC2XB3_WINDOW') and percent > progress.last: progress.last = percent; print('@progress', percent, flush=True)
+
+
+progress.last = 0
 
 
 def main(argv):
@@ -540,6 +550,7 @@ def main(argv):
               loose, SoundSource(a.encoder, a.audio_cache, a.iwd, a.game), a.name, a.shaders)
     tex.pack = ImagePack(Path(a.out).with_name(a.name + '.pak'))
     done = False
+    progress(15)
     try:
         data = b.run(); done = True
     finally:

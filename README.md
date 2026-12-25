@@ -21,12 +21,12 @@ PC2XB3 asks which game your maps are from when it starts. Everything below is ab
 ## Convert a map
 
 1. Download `PC2XB3-<version>-windows.zip` (or `-linux.tar.gz`) from [Releases](https://github.com/LxcyBear/PC2XB3/releases) and unpack it. Nothing needs to be installed.
-2. Open `PC2XB3.exe` (`PC2XB3` on Linux), pick **World at War**, choose your two game folders and press **Configure Tool**. This is needed once and takes a few minutes. Your game files are only read.
+2. Open `PC2XB3.exe` (`PC2XB3` on Linux), pick **World at War**, choose your two game folders and press **Configure Tool**. This is needed once and takes a few minutes. Your game files are only read. A red X beside a folder means that something is missing. Point at it to see what, and what to do.
 3. Press **Add maps** and choose the PC map's mod folder, or a folder with several. Keep the mod folder complete. An icon shows whether each map fits on a real console. Point at it for the reason:
    - ✔ green: should fit
    - ⚠ yellow: may be too large. It is converted, but may run out of memory on a console
    - ✖ red: too large for a console. It is skipped unless you tick **Convert Incompatible Maps Anyways**. It may still run in Xenia
-4. Press **Convert**. A map takes a few minutes.
+4. Press **Convert**. A map takes a few minutes, and the bar beside it shows how far it is. A red X beside the bar means that the map can't be converted. Point at it for the reason and any missing files. If a map failed, press **Save Failure Log** when all maps are done. It puts the details of every map in one text file in the `crashes` folder.
 5. Press **Open Converted Folder** and copy the map's folder into CodXe's `usermaps` folder. The map appears under **Custom Maps**.
 
 | CodXe version | Xbox 360 | Xenia |

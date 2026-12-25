@@ -1,5 +1,6 @@
 """Checks that need no game files. Run: python3 -m unittest discover tests"""
 import importlib.util, io, struct, sys, tempfile, unittest, zlib
+from unittest import mock
 from types import SimpleNamespace
 from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
@@ -7,9 +8,9 @@ sys.path[:0] = [str(ROOT), str(ROOT/'tools/source-driven'), str(ROOT/'tools/oat-
 from PIL import Image
 from map_listing import CREDIT, listing
 from t4.graph import Ref, Span
-from t4.textures import DXT1, DXT5, halve
+from t4.textures import ARGB, DXT1, DXT5, complete, halve
 from t4.writer import Writer
-import blackops, pc2xb3
+import blackops, crash_report, pc2xb3
 
 
 class Textures(unittest.TestCase):
@@ -23,6 +24,22 @@ class Textures(unittest.TestCase):
 
     def test_small_images_are_kept(self):
         self.assertIsNone(halve(bytes(256*256//2), 256, 256, DXT1))
+
+
+class SmallLevels(unittest.TestCase):
+    def test_left_out_levels_are_made(self):
+        blocks = lambda n: max(1, (512 >> n)//4)**2
+        nine = b''.join(bytes([n])*8*blocks(n) for n in range(9))
+        data, levels = complete(nine, 512, 512, DXT1, 9)
+        self.assertEqual((levels, len(data)), (10, len(nine) + 8)); self.assertEqual(data[:len(nine)], nine); self.assertEqual(data[-8:], bytes([8])*8)
+        data, levels = complete(nine[:8*sum(map(blocks, range(4)))], 512, 512, DXT1, 4)
+        self.assertEqual((levels, len(data)), (10, 8*sum(map(blocks, range(10)))))
+        data, levels = complete(bytes([100])*(8*4*4 + 4*2*4), 8, 4, ARGB, 2)
+        self.assertEqual((levels, len(data), set(data)), (4, (32 + 8 + 2 + 1)*4, {100}))
+
+    def test_complete_images_are_kept(self):
+        data = bytes(8*sum(max(1, (64 >> n)//4)**2 for n in range(7)))
+        self.assertEqual(complete(data, 64, 64, DXT1, 7), (data, 7))
 
 
 class Geometry(unittest.TestCase):
@@ -80,11 +97,54 @@ class Prerequisites(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             d = Path(d); (d/'pc/zone/english').mkdir(parents=True); (d/'pc/main').mkdir(); (d/'pc/main/iw_00.iwd').touch()
             (d/'pc/zone/english/common.ff').touch()
-            state = {n: (s, t) for n, s, t in pc2xb3.prerequisites({'pc': d/'pc'})}
-            self.assertEqual(state['PC World at War'], ('MISSING', 'not found: code_post_gfx.ff'))
-            self.assertEqual(state['Xbox 360 World at War'], ('MISSING', 'folder not chosen'))
+            state = {n[0]: n for n in pc2xb3.prerequisites({'pc': d/'pc'})}
+            self.assertEqual(state['PC World at War'][1:3], ('MISSING', f'not found in {d/"pc"}: zone/english/code_post_gfx.ff'))
+            self.assertEqual(state['Xbox 360 World at War'][1:3], ('MISSING', 'folder not chosen'))
+            self.assertTrue(all(n[3] for n in state.values() if n[1] == 'MISSING'), 'each says what to do')
             (d/'pc/zone/english/code_post_gfx.ff').touch()
-            self.assertEqual({n: s for n, s, _ in pc2xb3.prerequisites({'pc': d/'pc'})}['PC World at War'], 'OK')
+            self.assertEqual({n[0]: n[1] for n in pc2xb3.prerequisites({'pc': d/'pc'})}['PC World at War'], 'OK')
+
+    def test_the_right_folder_is_suggested(self):
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d); (d/'zone/english').mkdir(parents=True); (d/'zone/english/common.ff').touch(); (d/'main').mkdir()
+            self.assertIn(f'looks like {d}.', pc2xb3.pc_game(d/'main')[1])
+            (d/'zone/english').rename(d/'zone/german')
+            self.assertIn('another language (german)', pc2xb3.pc_game(d)[1])
+
+    def test_missing_downloadable_maps_are_explained(self):
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d)
+            for n in pc2xb3.XBOX_FILES:
+                if n != 'nazi_zombie_sumpf': (d/(n + '.ff')).touch()
+            bad, fix = pc2xb3.xbox_game(d)
+            self.assertEqual(bad, f'not found in {d}: nazi_zombie_sumpf.ff'); self.assertIn('Map Packs', fix); self.assertNotIn('extracted completely', fix)
+
+
+class MapProblems(unittest.TestCase):
+    def test_files_of_the_wrong_kind_are_named(self):
+        with tempfile.TemporaryDirectory() as d:
+            f = Path(d)/'a.ff'
+            for head, words in ((b'IWffu100\x83\x01\0\0', None), (b'IWffu100\0\0\x01\x83', 'Xbox 360'), (b'IWffu100\xd9\x01\0\0', 'Black Ops'), (b'<html>404 not', 'damaged'), (b'', 'damaged')):
+                f.write_bytes(head); why = pc2xb3.map_problems(f)
+                self.assertEqual(len(why), 1 if words else 0, head)
+                if words: self.assertIn(words, why[0])
+            f.unlink(); self.assertIn('cannot be opened', pc2xb3.map_problems(f)[0])
+
+
+class FailureLogs(unittest.TestCase):
+    def test_a_log_holds_the_reason_and_nothing_private(self):
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(crash_report, 'FOLDER', Path(d)/'crashes'), mock.patch.dict('os.environ', USERNAME='someone'):
+            text = crash_report.build([('Good map', 'Done', dict(console=['converting Good map'])), ('Example (nazi_zombie_x)', 'Failed', dict(
+                console=['reading C:\\Users\\someone\\mods\\x\\x.ff', 'mail a.b@example.com'], error='ValueError: bad', reasons=['texture y is not in the map']))])
+            for _ in range(2): path = crash_report.save(text)
+            self.assertEqual(len(list((Path(d)/'crashes').iterdir())), 2)
+            saved = path.read_text('utf8'); self.assertIn('- Good map: Done', saved); self.assertIn('converting Good map', saved); self.assertIn('texture y is not in the map', saved); self.assertIn('ValueError: bad', saved)
+            self.assertNotIn('someone', saved); self.assertNotIn('example.com', saved)
+
+    def test_an_older_error_is_not_mixed_in(self):
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(crash_report, 'ROOT', Path(d)):
+            f = Path(d)/'.cache/last-error.txt'; f.parent.mkdir(); f.write_text('old')
+            self.assertEqual(crash_report.last_error(f.stat().st_mtime + 5), ''); self.assertEqual(crash_report.last_error(f.stat().st_mtime), 'old')
 
 
 class Sizes(unittest.TestCase):
@@ -156,10 +216,10 @@ class BlackOps(unittest.TestCase):
     def test_missing_files_are_named(self):
         with tempfile.TemporaryDirectory() as d:
             d = Path(d); (d/'main').mkdir(); (d/'main/iw_00.iwd').touch(); (d/'BlackOps.exe').touch()
-            state = {n: (s, t) for n, s, t in blackops.prerequisites({'pc': d, 'xbox': d})}
+            state = {n: (s, t) for n, s, t, _ in blackops.prerequisites({'pc': d, 'xbox': d})}
             self.assertEqual(state['PC Black Ops'][0], 'OK')
             self.assertEqual(state['Xbox 360 Black Ops'][0], 'MISSING'); self.assertIn('common_zombie.ff', state['Xbox 360 Black Ops'][1])
-            self.assertEqual(state['Zone key'], ('MISSING', 'file not chosen'))
+            self.assertEqual(state['Zone key file'], ('MISSING', 'file not chosen'))
 
     def test_the_patch_wins_over_the_map_and_the_map_over_the_mod(self):
         with tempfile.TemporaryDirectory() as d:

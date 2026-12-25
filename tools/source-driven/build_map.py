@@ -605,13 +605,20 @@ def stub_shapes(zones):
                         STUBS[a.kind]=(a.header.size,r.at); break
 
 def step(text): print('> '+text,flush=True)
+def progress(start,end,done=0,of=1):
+    """Percent of this build that is done, for the window. The stages' shares are their usual part of the time."""
+    now=int(start+(end-start)*done/max(of,1))
+    if os.environ.get('PC2XB3_WINDOW') and now>progress.last: progress.last=now; print('@progress',now,flush=True)
+progress.last=0
+
+CONVERT,WORLD_PART,FIT,WRITE=(20,60),(60,70),(70,80),(80,100)
 
 def build(args):
     step('Reading the map and the stock game files'); b=Build(args); stub_shapes([b.lib(0),*b.globals])
     name=b.name; enc=b.enc
     out=Path('.cache/maps')/name/args.version
     require(not out.exists(),out)
-    step('Converting models, materials, textures and sounds')
+    step('Converting models, materials, textures and sounds'); progress(*CONVERT)
     roots=[]; seen={}; stubs={}; state={}; failed=collections.defaultdict(list); patch=[]
     def needed(a):
         """dependencies in load order"""
@@ -661,7 +668,8 @@ def build(args):
         if a.kind==33 and a.name.startswith('shock/') and a.identity not in b.g and a.identity not in b.by: visit(a)
     extra=[]
     want=list(b.by.values())
-    for c,z in want:
+    for i,(c,z) in enumerate(want):
+        progress(*CONVERT,i,len(want))
         if c.root<0 or c.kind in WORLD|SKIP|{7,8}: continue
         if c.kind==33 and c.name in (name,'mod',name+'_patch'): continue
         visit(c)
@@ -709,14 +717,14 @@ def build(args):
     for a in b.pc.assets:       # everything the world draws must exist before its bounds are built
         if a.kind==18:
             for d in needed(a): require(visit(d),('world needs',d,dict(failed),dict(b.missing)))
-    step('Converting the world')
+    step('Converting the world'); progress(*WORLD_PART)
     enc.stream(streamed)
     worlds=[]
     for kind in (14,15,17,18,12,13):
         for a in b.pc.assets:
             if a.kind==kind: worlds.append(a)
-    for a in worlds:
-        require(visit(a),('world asset failed',a,dict(failed),dict(b.missing)))
+    for i,a in enumerate(worlds):
+        progress(*WORLD_PART,i,len(worlds)); require(visit(a),('world asset failed',a,dict(failed),dict(b.missing)))
     # Assets that failed after something else had already used them
     require(not [a for a in roots if state.get(a) is False],'failed asset kept')
     replaced={a.identity for a in patch}; roots=[a for a in roots if a not in stubs.values() or a.identity not in replaced]
@@ -747,11 +755,13 @@ def build(args):
                 k=(s.typ,sha(bytes(s.data)))
                 if k in once: total-=s.size
                 once.add(k)
-    step('Fitting the map into console memory')
+    step('Fitting the map into console memory'); progress(*FIT)
+    start=total
     full=total; trimmed={}
     pool=[(-weight(a)*(1 if a.header.data[8 if a.zone.xenon else 11]==2 else 2),a.name,a) for a in order if a.kind==9 and not a.external and (a.zone.xenon or a.header in b.tex.made and a.header in enc.overrides)]
     heapq.heapify(pool)
     while pool and total>args.budget<<20:
+        progress(*FIT,start-total,start-(args.budget<<20))
         _,n,a=heapq.heappop(pool); old=weight(a); e=b.tex.trim(a)
         if e is None: continue
         enc.overrides[a.header]=e; new=weight(a); total-=old-new; trimmed[n]=trimmed.get(n,0)+1
@@ -780,7 +790,7 @@ def build(args):
         require(all(l[1]==l[2] for l in o.limits),o.limits)
         obs.unlink()
         return len(data),w.peak
-    step('Writing the Xbox 360 files')
+    step('Writing the Xbox 360 files'); progress(*WRITE)
     count=b.audio.write_pak(out/name/(name+'.pak'),out/name/'sounds')
     hi=0
     for a in order:      # top levels the zone leaves out, where CodXe looks for this map's: its highmip folder
@@ -789,8 +799,8 @@ def build(args):
             n,data=b.tex.hi[a.header]; store(out/name/'highmip'/(n+'.hi'),data); hi+=1
         elif a.zone.xenon and a.header not in enc.overrides and a.header.data[34] and (args.xbox/'highmip'/(a.name+'.hi')).is_file():
             store(out/name/'highmip'/(a.name+'.hi'),(args.xbox/'highmip'/(a.name+'.hi')).read_bytes()); hi+=1     # as CodXe's Mario carries them
-    info=emit(order,out/name/(name+'.ff'),scripts)
-    pinfo=emit(patch,out/name/(name+'_patch.ff'),[]) if patch else None
+    progress(*WRITE,1,4); info=emit(order,out/name/(name+'.ff'),scripts)
+    progress(*WRITE,3,4); pinfo=emit(patch,out/name/(name+'_patch.ff'),[]) if patch else None
     listing(out/name,name,args.title,args.description,args.author)
     size=collections.Counter()
     for a in order:

@@ -1,19 +1,14 @@
-"""Crash reports: what PC2XB3 sends to GitHub when a conversion fails or the program errors, only when the user agrees.
+"""Failure logs: one text file about every map of a conversion, saved in the crashes folder when the user asks for it.
 
-Nothing is sent without the user seeing the report first. Private details (the Windows user name, folder paths, email
-addresses) are removed. With the GitHub CLI signed in, the issue is posted directly; otherwise GitHub's new issue page
-opens filled in, and the user submits it.
+Nothing is sent anywhere. Private details (the Windows user name, folder paths, email addresses) are left out, so a log
+can be shared.
 """
-from __future__ import annotations
-
-import hashlib, json, os, platform, re, shutil, subprocess, sys, urllib.parse, webbrowser
+import os, platform, re, time
 from pathlib import Path
 
 # PC2XB3's own folder, also in the packaged app, where this file sits inside the bundle's library folder.
-from pc2xb3 import ROOT
-REPO = 'LxcyBear/PC2XB3'
-SEEN = ROOT/'.cache'/'reported.json'
-URL_LIMIT = 7000            # GitHub refuses longer new-issue links
+from pc2xb3 import ROOT, VERSION
+FOLDER = ROOT/'crashes'
 
 
 def redact(text):
@@ -26,109 +21,45 @@ def redact(text):
     if user and len(user) > 2:
         text = re.sub(r'(?i)(?<![\w])' + re.escape(user) + r'(?![\w])', '<user>', text)
     text = re.sub(r'[\w.+-]+@[\w-]+\.[\w.-]+', '<email>', text)
+    text = re.sub(r'\b(?:gh[a-z]_|github_pat_)\w+', '<token>', text)
+    for name in git_names(): text = re.sub(r'(?i)(?<!\w)' + re.escape(name) + r'(?!\w)', '<user>', text)
     # Any other absolute path keeps only its last two parts: enough to tell which file, nothing about the PC.
     text = re.sub(r'(?i)\b[a-z]:[\\/](?:[^\\/:*?"<>|\r\n]+[\\/])*([^\\/:*?"<>|\r\n]+[\\/][^\\/:*?"<>|\r\n\'",]+)', r'<path>/\1', text)
     return text
 
 
-def signature(text):
-    """The same crash in the same version is only offered once."""
-    lines = [l for l in text.splitlines() if re.match(r'\s*\w*(Error|Exception)\b.*:', l) and not l.lstrip().startswith(('System.', 'Unhandled'))]
-    key = (lines[-1] if lines else text[-300:]).strip()
-    key = re.sub(r'0x[0-9a-f]+|\d+', '#', key)
-    from pc2xb3 import VERSION
-    return hashlib.sha1(f'{VERSION}|{key}'.encode()).hexdigest()[:16]
+def git_names():
+    """The names in the user's git settings. They are often a GitHub name."""
+    try: settings = (Path.home()/'.gitconfig').read_text('utf8', 'replace')
+    except OSError: return []
+    return [n.strip().strip('"') for n in re.findall(r'^\s*(?:name|user|login)\s*=\s*(.+)$', settings, re.M | re.I) if len(n.strip()) > 2]
 
 
-SETTINGS = ROOT/'.cache'/'crash-reports.json'
+def last_error(since=0):
+    """The whole error of the last failed tool, unless it is from before the given time and so of another map."""
+    f = ROOT/'.cache'/'last-error.txt'
+    try: return f.read_text('utf8', 'replace') if f.stat().st_mtime >= since else ''
+    except OSError: return ''
 
 
-def asking():
-    try: return json.loads(SETTINGS.read_text('utf8')).get('ask', True)
-    except (OSError, ValueError): return True
+def section(what, result, reasons=(), console=(), error=''):
+    """Everything about one map, or about the program itself."""
+    lines = [f'==== {what}: {result} ====', '']
+    if reasons: lines += ['WHY', *[f'- {r}' for r in reasons], '']
+    if console: lines += ['CONSOLE', *[l.rstrip() for l in console if l.strip()], '']
+    if error.strip(): lines += ['WHOLE ERROR', *error.strip().splitlines(), '']
+    return '\n'.join(lines)
 
 
-def stop_asking():
-    SETTINGS.parent.mkdir(exist_ok=True); SETTINGS.write_text(json.dumps({'ask': False}), 'utf8')
+def build(sections):
+    """The text of a log. sections: (what, result, details) for every map."""
+    return redact('\n'.join([
+        f'PC2XB3 {VERSION}', f'{platform.system()} {platform.release()} ({platform.version()})', f'Python {platform.python_version()}', time.strftime('%Y-%m-%d %H:%M'), '',
+        'RESULTS', *[f'- {what}: {result}' for what, result, _ in sections], '', *[section(what, result, **details) for what, result, details in sections]]))
 
 
-def seen(sig):
-    try: return sig in json.loads(SEEN.read_text('utf8'))
-    except (OSError, ValueError): return False
-
-
-def remember(sig):
-    try: known = json.loads(SEEN.read_text('utf8'))
-    except (OSError, ValueError): known = []
-    SEEN.parent.mkdir(exist_ok=True); SEEN.write_text(json.dumps((known + [sig])[-200:]), 'utf8')
-
-
-def build(kind, what, console=(), error=None):
-    """Title and body of the issue. kind: 'conversion' or 'program'. what: the map name or a short description."""
-    from pc2xb3 import VERSION
-    if error is None:
-        try: error = (ROOT/'.cache'/'last-error.txt').read_text('utf8', 'replace')
-        except OSError: error = ''
-    error_lines = error.strip().splitlines()[-120:]
-    console_lines = [l.rstrip() for l in console if l.strip()][-60:]
-    # The real error, not the helper programs' shutdown noise after it (System.IO..., Unhandled exception).
-    real = lambda l: re.match(r'\s*\w*(Error|Exception)\b.*:', l) and not l.lstrip().startswith(('System.', 'Unhandled'))
-    last = next((l.strip() for l in reversed(error_lines or console_lines) if real(l)), '')
-    title = f'[{kind}] {what}: {last}' if last else f'[{kind}] {what} failed'
-    body = '\n'.join([
-        f'**PC2XB3** {VERSION}  ',
-        f'**Windows** {platform.release()} ({platform.version()})  ',
-        f'**Python** {platform.python_version()}  ',
-        f'**{"Map" if kind == "conversion" else "Where"}** {what}',
-        '',
-        '### Console',
-        '```', *console_lines, '```',
-        '',
-        '### Error',
-        '```', *error_lines, '```',
-        '',
-        '_Sent from PC2XB3\'s crash reporter. Private details were removed before sending._',
-    ])
-    return redact(title)[:180], redact(body)
-
-
-def gh():
-    """The GitHub CLI, if it is installed and signed in."""
-    exe = shutil.which('gh')
-    if not exe: return None
-    flags = 0x08000000 if os.name == 'nt' else 0
-    try:
-        ok = subprocess.run([exe, 'auth', 'status'], capture_output=True, timeout=20, creationflags=flags).returncode == 0
-    except (OSError, subprocess.TimeoutExpired): return None
-    return exe if ok else None
-
-
-def send(title, body, clip=None):
-    """Post the issue. Returns (how, detail): ('posted', url), ('browser', note) or ('failed', reason)."""
-    exe = gh()
-    if exe:
-        try:
-            r = subprocess.run([exe, 'issue', 'create', '-R', REPO, '--title', title, '--body-file', '-'], input=body,
-                               capture_output=True, text=True, encoding='utf8', timeout=60,
-                               creationflags=0x08000000 if os.name == 'nt' else 0)
-            if r.returncode == 0: return 'posted', r.stdout.strip().splitlines()[-1]
-        except (OSError, subprocess.TimeoutExpired): pass
-    link = lambda b: f'https://github.com/{REPO}/issues/new?' + urllib.parse.urlencode({'title': title, 'body': b})
-    note = ''
-    if len(link(body)) > URL_LIMIT:
-        # Too long for a link: the full report goes on the clipboard, the link carries the start of it.
-        (clip or copy)(body); note = 'The full report is on your clipboard: paste it into the issue in place of the shortened one.'
-        short = body
-        while len(link(short + '\n\n(shortened: paste the full report from the clipboard)')) > URL_LIMIT: short = short[:int(len(short)*0.9)]
-        body = short + '\n\n(shortened: paste the full report from the clipboard)'
-    try: webbrowser.open(link(body))
-    except Exception as e: return 'failed', str(e)
-    return 'browser', note or 'Check the issue in your browser, then press Submit new issue.'
-
-
-def copy(text):
-    try:
-        import tkinter
-        t = tkinter.Tk(); t.withdraw(); t.clipboard_clear(); t.clipboard_append(text); t.update(); t.destroy()
-    except Exception:
-        if os.name == 'nt': subprocess.run('clip', input=text.encode('utf-16le'), shell=True)
+def save(text):
+    """Write a log under a name of its own and return its path."""
+    FOLDER.mkdir(exist_ok=True); stem = time.strftime('failure-%Y%m%d-%H%M%S'); path = FOLDER/f'{stem}.txt'; n = 1
+    while path.exists(): n += 1; path = FOLDER/f'{stem}-{n}.txt'
+    path.write_text(text, 'utf8'); return path
