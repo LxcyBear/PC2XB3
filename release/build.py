@@ -37,7 +37,6 @@ for package in ('av', 'Pillow'):
         if 'licen' in f.name.lower(): shutil.copy2(f.locate(), licences/f'{package}-{f.name}')
 shutil.copy2(next(p for p in (Path(sys.base_prefix)/'LICENSE.txt', Path(sys.base_prefix)/f'lib/python{sys.version_info.major}.{sys.version_info.minor}/LICENSE.txt') if p.is_file()), licences/'Python.txt')
 for name in ('LICENSE', 'THIRD_PARTY_NOTICES.md', 'CHANGELOG.md'): shutil.copy2(ROOT/name, APP)
-shutil.copy2(HERE/'START HERE.txt', APP)
 bad = [f for f in APP.rglob('*') if f.suffix.lower() in BANNED or f.name in pc2xb3.WORKERS]
 if bad: sys.exit(f'must not be released: {bad}')
 import updater
