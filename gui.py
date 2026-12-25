@@ -197,7 +197,7 @@ class App(tk.Tk):
 
     def list_missing(self, event, key):
         gone = self.missing(key)
-        self.show_tip(event, gone and f'Missing files ({len(gone)}):\n' + '\n'.join(f'\u2022 {name}  -  {where}' for name, where in gone))
+        self.show_tip(event, gone and f'Missing files ({len(gone)}):\n' + '\n'.join(f'\u2022 {name}' + (f'  -  {where}' if where else '') for name, where in gone))
 
     def blocked(self, item):
         """Why a map can't be converted: something setup lacks, its own files, its size, or how the last try ended."""
@@ -314,7 +314,7 @@ class App(tk.Tk):
         self.look(); missing = [n for n in self.needs if n[1] == 'MISSING' and n[0] != 'Setup']
         if missing:
             self.check()
-            messagebox.showwarning('PC2XB3', 'Setup cannot start yet. This is missing:\n\n' + '\n\n'.join(f'{name}: {detail}' for name, _, detail in missing)); return
+            messagebox.showwarning('PC2XB3', 'Setup cannot start yet. Missing:\n\n' + '\n\n'.join(f'{name}: {detail}' for name, _, detail in missing)); return
         args = ['setup']
         for k, _, _ in FOLDERS:
             if self.paths[k].get(): args += ['--' + k.replace('_', '-'), self.paths[k].get()]

@@ -98,7 +98,7 @@ class Prerequisites(unittest.TestCase):
             d = Path(d); (d/'pc/zone/english').mkdir(parents=True); (d/'pc/main').mkdir(); (d/'pc/main/iw_00.iwd').touch()
             (d/'pc/zone/english/common.ff').touch()
             state = {n[0]: n for n in pc2xb3.prerequisites({'pc': d/'pc'})}
-            self.assertEqual(state['PC World at War'][1:3], ('MISSING', 'not found: zone/english/code_post_gfx.ff (the PC game, in English)'))
+            self.assertEqual(state['PC World at War'][1:3], ('MISSING', 'zone/english/code_post_gfx.ff'))
             self.assertEqual(state['Xbox 360 World at War'][1:3], ('MISSING', 'folder not chosen'))
             (d/'pc/zone/english/code_post_gfx.ff').touch()
             self.assertEqual({n[0]: n[1] for n in pc2xb3.prerequisites({'pc': d/'pc'})}['PC World at War'], 'OK')
@@ -109,7 +109,7 @@ class Prerequisites(unittest.TestCase):
             for n in pc2xb3.XBOX_FILES:
                 if n != 'nazi_zombie_sumpf': (d/(n + '.ff')).touch()
             self.assertEqual(pc2xb3.missing_files('xbox', d), [('nazi_zombie_sumpf.ff', 'DLC: Map Pack 2 (Shi No Numa)')])
-            self.assertEqual(pc2xb3.lacking('xbox', d), 'not found: nazi_zombie_sumpf.ff (DLC: Map Pack 2 (Shi No Numa))')
+            self.assertEqual(pc2xb3.lacking('xbox', d), 'nazi_zombie_sumpf.ff (DLC: Map Pack 2 (Shi No Numa))')
 
 
 class MapProblems(unittest.TestCase):
