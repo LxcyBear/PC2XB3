@@ -27,6 +27,7 @@ SKIP={K['menulist'],K['menu'],K['font'],K['uimap'],K['snddriverglobals'],K['aity
 GLOBAL=('common','code_post_gfx','patch')
 
 def load(path):
+    opened()
     r=INDEX[os.path.normcase(path)]; h=r['zone']
     return Zone(ZONES/(h+'.zone'),ZONES/(h+'.jsonl'),label=Path(path).stem)
 def indexed(path):
@@ -94,11 +95,11 @@ class Build:
         self.library=[]                  # (name set, path, zone loaded on demand)
         for n in args.library.split(','):
             q=indexed(args.xbox/(n+'.ff'))
-            self.library.append([{(K[kk],nn.lower()) for kk,nn in names(INDEX[q]['zone']) if not nn.startswith(',')},q,None])
+            self.library.append([{(K[kk],nn.lower()) for kk,nn in opened(names(INDEX[q]['zone'])) if not nn.startswith(',')},q,None])
         for f in sorted(args.xbox.glob('mp_*.ff')):     # multiplayer zones last: skies and props custom maps borrow
             q=os.path.normcase(f.resolve())
             if not f.stem.endswith('_load') and 'zone' in INDEX.get(q,{}):
-                self.library.append([{(K[kk],nn.lower()) for kk,nn in names(INDEX[q]['zone']) if not nn.startswith(',')},q,None])
+                self.library.append([{(K[kk],nn.lower()) for kk,nn in opened(names(INDEX[q]['zone'])) if not nn.startswith(',')},q,None])
         self.by={}
         for z in self.sources:
             for k,a in z.by_key.items():
@@ -610,8 +611,12 @@ def progress(start,end,done=0,of=1):
     now=int(start+(end-start)*done/max(of,1))
     if os.environ.get('PC2XB3_WINDOW') and now>progress.last: progress.last=now; print('@progress',now,flush=True)
 progress.last=0
+def opened(result=None):
+    """Counts the game and map files read, which is the first part of a build."""
+    opened.n+=1; progress(*READ,min(opened.n,60),60); return result
+opened.n=0
 
-CONVERT,WORLD_PART,FIT,WRITE=(20,60),(60,70),(70,80),(80,100)
+READ,CONVERT,WORLD_PART,FIT,WRITE=(0,40),(40,70),(70,76),(76,84),(84,100)
 
 def build(args):
     step('Reading the map and the stock game files'); b=Build(args); stub_shapes([b.lib(0),*b.globals])

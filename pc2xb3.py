@@ -186,6 +186,21 @@ def lacking(folder, names):
     return f'not found in {folder}: ' + ', '.join(gone)
 
 
+PACKS = dict(asylum='Map Pack 1 (Verruckt)', sumpf='Map Pack 2 (Shi No Numa)', factory='Map Pack 3 (Der Riese)')
+
+
+def origin(name):
+    """Where a file of the Xbox 360 game comes from: its downloadable content, or the disc."""
+    return next((f'DLC: {pack}' for part, pack in PACKS.items() if name.startswith('nazi_zombie_' + part)), 'the game disc')
+
+
+def missing_files(key, folder):
+    """(file, where it comes from) for every file that a chosen folder lacks. key is the folder's name in FOLDERS."""
+    if key == 'pc': return [(n, 'the PC game, in English') for n in (f'zone/english/{n}.ff' for n in PC_FILES) if not (folder/n).is_file()] + ([] if any((folder/'main').glob('*.iwd')) else [('main/*.iwd', 'the PC game')])
+    if key == 'xbox': return [(n, origin(n)) for n in (n + '.ff' for n in XBOX_FILES) if not (folder/n).is_file()]
+    return []
+
+
 def nearby(folder, probe):
     """The folder that was probably meant: the one above or below the chosen folder that has the file."""
     try: places = [folder.parent, folder.parent.parent, *sorted(p for p in folder.iterdir() if p.is_dir())]
@@ -232,7 +247,8 @@ def xbox_game(folder):
     gone = [n for n in names if not (folder/n).is_file()]
     maps = [n for n in gone if n.startswith(('nazi_zombie_asylum', 'nazi_zombie_sumpf', 'nazi_zombie_factory'))]
     fixes = []
-    if maps: fixes.append(f'{", ".join(maps)}: from the downloadable zombie maps (Map Packs 1, 2 and 3). Copy the .ff files of your extracted download into {folder}')
+    packs = {origin(n): [m for m in maps if origin(m) == origin(n)] for n in maps}
+    if maps: fixes.append('; '.join(f'{", ".join(files)}: from {pack}' for pack, files in packs.items()) + f'. Extract your download and copy its .ff files into {folder}')
     if len(gone) > len(maps): fixes.append('The game was not extracted completely. Extract the disc again')
     return bad, '. '.join(fixes)
 
@@ -265,8 +281,8 @@ def sound_encoder(sdk, made, without):
     """The optional SDK, as a line of prerequisites."""
     if made: return 'Xbox 360 SDK', 'OK', 'the sound encoder is ready', ''
     if sdk and (sdk/'lib/x64/vs2010/xmaencoder.lib').is_file(): return 'Xbox 360 SDK', 'OK', str(sdk), ''
-    why = f'lib/x64/vs2010/xmaencoder.lib is not in {sdk}' if sdk else 'not found'
-    return 'Xbox 360 SDK', 'WARNING', f"{why}, so the map authors' own sounds are {without}. Stock sounds still work", 'Optional. Install the Xbox 360 SDK with its Windows x64 libraries, then press Configure Tool'
+    why = f'lib/x64/vs2010/xmaencoder.lib is not in {sdk}' if sdk else 'not chosen'
+    return 'Xbox 360 SDK', 'WARNING', f"{why}, so the map authors' own sounds are {without}. Stock sounds still work", 'Optional. It is only needed for sounds that a map\'s author added, such as music, guns and voices, and only while Configure Tool runs. Install the Xbox 360 SDK with its Windows x64 libraries, then press Configure Tool'
 
 
 def finish(found, last):

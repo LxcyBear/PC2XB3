@@ -69,6 +69,13 @@ def settings():
     return {k: Path(v) for k, v in json.loads(CONFIG.read_text('utf8')).items()}
 
 
+def missing_files(key, folder):
+    """(file, where it comes from) for every file that a chosen folder lacks. key is the folder's name in FOLDERS."""
+    names, where = dict(pc=(['BlackOps.exe'], 'the PC game'), xbox=([n + '.ff' for n in BASE + STOCK + SHADERS] + [LOADING], 'the game disc'),
+                        dlc=([*DLC, *dict.fromkeys(DLC.values())], 'DLC: Rezurrection')).get(key, ([], ''))
+    return [(n, where) for n in names if not (folder/n).is_file()]
+
+
 def pc_game(folder):
     if not folder: return 'folder not chosen', 'Press Browse and choose the folder that holds BlackOps.exe, main and zone'
     bad = lacking(folder, ['BlackOps.exe'])
