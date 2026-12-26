@@ -236,6 +236,28 @@ class BlackOps(unittest.TestCase):
             for n in ('mod', 'zombie_x', 'zombie_x_patch', 'other'): (Path(d)/(n + '.ff')).touch()
             self.assertEqual([f.stem for f in blackops.sources(Path(d)/'zombie_x.ff')], ['zombie_x_patch', 'zombie_x', 'mod'])
 
+    def test_a_name_that_another_map_has(self):
+        with tempfile.TemporaryDirectory() as d:
+            out = Path(d); name = lambda n, t: blackops.free_name(n, t, out)
+            def made(n, t): (out/n).mkdir(); (out/n/'map.arena').write_text(blackops.arena(n, dict(longname=t)))
+            self.assertEqual(name('zombie_test', 'DATA'), 'zombie_test'); made('zombie_test', 'DATA')
+            self.assertEqual(name('zombie_test', 'DATA'), 'zombie_test')
+            self.assertEqual(name('zombie_test', 'Jungle Pyramid V2'), 'zombie_jungle_pyramid_v2'); made('zombie_jungle_pyramid_v2', 'Jungle Pyramid V2')
+            self.assertEqual(name('zombie_test', 'Jungle Pyramid V2'), 'zombie_jungle_pyramid_v2')
+            self.assertEqual(name('zombie_test', 'Jungle  Pyramid: V2'), 'zombie_jungle_pyramid_v2_2')
+            self.assertFalse(blackops.unplayable(name('zombie_test', 'A very long title that goes on and on')))
+            self.assertEqual(name('zombie_test', '\u2605'), 'zombie_test_2')
+
+    def test_rename_a_map(self):
+        from bo1.rename import Rename
+        r = Rename('zombie_test', 'zombie_new')
+        for old, new in {'maps/zombie_test.d3dbsp': 'maps/zombie_new.d3dbsp', 'zombie_test': 'zombie_new', 'vision/zombie_test.vision': 'vision/zombie_new.vision',
+                         'sp/configstrings/configstrings_pc_zombie_test_zom.csv': 'sp/configstrings/configstrings_pc_zombie_new_zom.csv',
+                         'maps/zombie_test_fx.gsc': None, 'maps/zombie_testmap.gsc': None, 'menu_map_zombie_test': None}.items():
+            self.assertEqual(r.name(old.encode()), (new or old).encode())
+        self.assertEqual(r.script(b'maps\\zombie_test_fx::main(); a = maps\\zombie_test::go; zombie_test_go(); if(level.script == "zombie_test") x("menu_map_zombie_test");'),
+                         b'maps\\zombie_test_fx::main(); a = maps\\zombie_new::go; zombie_test_go(); if(level.script == "zombie_new") x("menu_map_zombie_test");')
+
     @unittest.skipIf(blackops.unbuilt(), 'needs T5Zone, which setup builds')
     def test_block_lengths_do_not_cross_the_read_buffer(self):
         import os, random, subprocess
@@ -412,7 +434,7 @@ class BlackOps(unittest.TestCase):
         from bo1.build import simpler
         self.assertEqual(simpler('mc_l_sm_b0c0d0n0s0_hero')[:2], ['mc_l_sm_b0c0n0s0_hero', 'mc_l_sm_b0c0d0n0_hero'])
         self.assertEqual(simpler('mc_l_sm_a0c0'), ['mc_l_sm_b0c0'])
-        self.assertEqual(simpler('l_sm_r0c0n0_b1c1'), []); self.assertEqual(simpler('wc_effect'), [])
+        self.assertEqual(simpler('l_sm_r0c0n0_b1c1'), []); self.assertEqual(simpler('wc_effect'), []); self.assertEqual(simpler('mc_l_r0c0'), ['mc_l_sm_r0c0'])
 
     def test_title_from_the_map_files(self):
         with tempfile.TemporaryDirectory() as d:

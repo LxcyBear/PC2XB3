@@ -7,14 +7,15 @@ from PIL import Image
 from t4.writer import store
 from t4.graph import require
 
-CREDIT='Converted Using PC2XB3 made by Lxcy'
-OLD='Converted By Lxcy'
+CREDIT='Converted Using PC2XB3'
+OLD=(CREDIT+' made by Lxcy','Converted By Lxcy',CREDIT)      # of earlier conversions, longest first
 
 def listing(folder, name, title, description, author='', capture=None, crop=None, version='', size=(512,512)):
     require(re.fullmatch('[a-zA-Z0-9_]+',name),name)
     require(folder.resolve()==folder.absolute() and folder.name==name,folder)
     # Author's own text first, then the author's version, then the conversion credit.
-    description=description.replace(CREDIT,'').replace(OLD,'').strip()
+    for credit in OLD: description=description.replace(credit,'')
+    description=description.strip()
     if description and description[-1] not in '.!?': description+='.'
     description=' '.join(x for x in (description,f'Version {version}.' if version else '',CREDIT) if x)
     fields=dict(map=name,longname=title,description=description,gametype='zom',author=author,revision='1')

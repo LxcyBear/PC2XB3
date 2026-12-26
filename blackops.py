@@ -23,7 +23,7 @@ SHADERS = ('mp_hanoi', 'mp_crisis', 'common_mp', 'mp_radiation', 'int_escape', '
 # The console plays <map>_load.bik while a map loads and waits forever without one. This one is for maps with
 # no movie or picture of their own.
 LOADING = 'zombie_theater_load.bik'
-CREDIT = 'Converted Using PC2XB3 made by Lxcy'      # as in tools/source-driven/map_listing.py
+CREDIT = 'Converted Using PC2XB3'      # as in tools/source-driven/map_listing.py
 FOLDERS = (('pc', 'PC Black Ops', 'The folder with BlackOps.exe, main and zone'),
            ('xbox', 'Xbox 360 Black Ops', 'The extracted game: default.xex, common_zombie.ff and so on'),
            ('key', 'Zone key file', 'A text file with the 64 character key that Xbox 360 Black Ops fast files are locked with'),
@@ -201,7 +201,7 @@ def size_rating(f):
 
 
 def list_maps(args):
-    for f in maps_in(args.folder): print(f'{size_rating(f)[0]}\t{arena_title(f.parent, f.stem)}\t{f}')
+    for f in maps_in(args.folder): print(f'{size_rating(f)[0]}\t{own_title(f)}\t{f}')
 
 
 def own_title(f):
@@ -215,7 +215,9 @@ def own_title(f):
         try: data = zlib.decompressobj().decompress(source.read_bytes()[12:])
         except (OSError, zlib.error): continue
         # A text is stored in front of its name.
-        for text in re.findall(rb'([\x20-\x7e]{1,60})\0' + names[0].encode() + rb'\0', data):
+        label = b'\0' + names[0].encode() + b'\0'; at = -1
+        while (at := data.find(label, at + 1)) >= 0:
+            text = re.search(rb'[\x20-\x7e]{0,60}\Z', data[max(0, at - 60):at])[0]
             text = re.sub(r'\^\d', '', text.decode()).strip()
             if text and text.lower() != f.stem.lower(): return text       # a menu has the map's name there
     folder = f.parent.resolve().name
@@ -225,13 +227,33 @@ def own_title(f):
     return re.sub('^(zombie|zm)_', '', f.stem, flags=re.I).replace('_', ' ').strip().title() or f.stem
 
 
+def listed_title(folder):
+    """The title of a converted map, or None."""
+    try: text = (folder/'map.arena').read_text('cp1252', 'replace')
+    except OSError: return None
+    m = re.search(r'\blongname\s+"([^"]*)"', text)
+    return m[1] if m else None
+
+
+def free_name(name, title, out):
+    """The name to give a map. Authors reuse names such as zombie_test, and the console can only have one map of each, so a
+    map gets a name made from its title when a different one was already converted under its own."""
+    title = one_line(title).encode('cp1252', 'replace').decode('cp1252'); base = ('zombie_' + re.sub(r'\W+|_+', '_', title.lower().encode('ascii', 'ignore').decode()).strip('_'))[:28].rstrip('_')
+    if listed_title(out/name) in (None, title) and (base == name or listed_title(out/base) != title): return name
+    if base == 'zombie': base = name[:28]
+    return next(n for n in (base, *(f'{base}_{i}' for i in range(2, 100))) if listed_title(out/n) in (None, title))
+
+
 def convert(args):
     pc2xb3.convert_all(args, maps_in, convert_one)
 
 
+def one_line(text): return re.sub(r'[\s"]+', ' ', text).strip()
+
+
 def arena(name, fields):
     """map.arena, which CoD Xe's Custom Maps list reads. Values are one line without quotes."""
-    clean = lambda v: re.sub(r'[\s"]+', ' ', v).strip()
+    clean = one_line
     lines = [f'\t{k}\t\t"{clean(v)}"' for k, v in dict(map=name, **fields).items() if clean(v)]
     return '{\n' + '\n'.join(lines) + '\n}\n'
 
@@ -244,7 +266,10 @@ def convert_one(args, source):
     rating, why, _ = size_rating(source)
     if rating != 'OK': print('  size warning: ' + why, flush=True)
     use_key(paths); folder = source.parent; title = args.title or own_title(source)
-    print(f'converting {title}', flush=True); pc2xb3.told.clear(); tell('progress', 1)
+    was, name = name, free_name(name, title, args.out.resolve())
+    print(f'converting {title}', flush=True)
+    if name != was: print(f'  another map is already called {was}, so this one becomes {name}', flush=True)
+    pc2xb3.told.clear(); tell('progress', 1)
     with ThreadPoolExecutor(3) as pool:
         pc = pool.map(read_pc, sources(source)); zones = pool.map(read_stock, [paths['xbox']/(n + '.ff') for n in BASE + STOCK + SHADERS])
         pc, zones = list(pc), list(zones)
@@ -255,7 +280,7 @@ def convert_one(args, source):
         for n, pack in DLC.items(): options += ['--extra-images', *read_stock(paths['dlc']/n), paths['dlc']/pack]
     # Like the game, a later archive's files win over an earlier one's.
     for archive in sorted(folder.glob('*.iwd'), reverse=True): options += ['--iwd', archive]
-    script(T5/'convert_zone.py', zone, name, *options, '--images', folder, '--game', paths['pc']/'main', *(['--encoder', AUDIO/ENCODER] if (AUDIO/ENCODER).is_file() else []), '--audio-cache', CACHE/'audio', '--summary', work/'summary.txt', quiet=True, share=(15, 85))
+    script(T5/'convert_zone.py', zone, name, '--was', was, *options, '--images', folder, '--game', paths['pc']/'main', *(['--encoder', AUDIO/ENCODER] if (AUDIO/ENCODER).is_file() else []), '--audio-cache', CACHE/'audio', '--summary', work/'summary.txt', quiet=True, share=(15, 85))
     for line in (work/'summary.txt').read_text('utf8').splitlines(): print('  ' + line, flush=True)
     with zone.open('rb') as f: needs = struct.unpack('>I', f.read(4))[0] / 2**20
     print(f'  the map needs {needs:.0f} MB of memory', flush=True)
@@ -267,7 +292,7 @@ def convert_one(args, source):
         else: (out/pack).unlink(missing_ok=True)      # of an earlier conversion
     tell('progress', 93); shutil.rmtree(out/'scripts', ignore_errors=True)      # of an earlier conversion
     if (work/'scripts').is_dir(): shutil.move(work/'scripts', out/'scripts')
-    script(T5/'loading.py', folder, name, out, '--stock', paths['xbox']/LOADING, *(['--image', args.preview.resolve()] if args.preview else []), quiet=True)
+    script(T5/'loading.py', folder, was, out, '--as', name, '--stock', paths['xbox']/LOADING, *(['--image', args.preview.resolve()] if args.preview else []), quiet=True)
     text = f'{args.description.strip()} {CREDIT}'.strip()
     (out/'map.arena').write_bytes(arena(name, dict(longname=title, author=args.author, revision=args.map_version, description=text)).encode('cp1252', 'replace'))     # the game's fonts have one byte a letter
     tell('progress', 100)

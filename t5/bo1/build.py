@@ -30,6 +30,7 @@ from .textures import ImagePack, PackedImages, TextureSource
 from .sounds import SoundSource, pack_file
 from .iwi import decode
 from .detail import add_levels, placed
+from .rename import Rename
 from .scripts import strip
 
 TECHSET = KINDS.index('techniqueset')
@@ -78,8 +79,8 @@ IMAGE_STANDINS = {
 
 def simpler(name):
     """Technique sets to use for a lit one that no stock zone has: the same with fewer of its detail (d), extra (x), specular
-    colour (sc), specular (s) and normal (n) maps, fewest left out first, then blended (b) for added (a). A material has all
-    the textures these need."""
+    colour (sc), specular (s) and normal (n) maps, fewest left out first, then blended (b) for added (a), then with sun
+    shadows (sm). A material has all the textures these need."""
     m = re.fullmatch(r'((?:mc_|wc_)?l_(?:[a-z]+_)?)([rabt]0c0)((?:d0|n0|sc0|s0|x0)+)?((?:_[a-z]+)?)', name)
     if not m: return []
     head, base, maps, tail = m[1], m[2], re.findall('d0|n0|sc0|s0|x0', m[3] or ''), m[4]
@@ -87,6 +88,7 @@ def simpler(name):
     for left_out in range(len(maps) + 1):
         for gone in itertools.combinations([k for k in order if k in maps], left_out):
             for kind in (base, 'b0c0') if base == 'a0c0' else (base,): out.append(head + kind + ''.join(k for k in maps if k not in gone) + tail)
+    if head.endswith('l_'): out += [head + 'sm_' + n[len(head):] for n in out]
     return out[1:]
 
 
@@ -521,6 +523,7 @@ def main(argv):
     p = argparse.ArgumentParser()
     p.add_argument('out'); p.add_argument('name')
     p.add_argument('--pc', nargs=2, action='append', required=True)
+    p.add_argument('--was', help="the map's name in the PC files, when NAME is a new one")
     p.add_argument('--stock', nargs=2, action='append', default=[])
     p.add_argument('--shaders', nargs=2, action='append', default=[], help='a stock zone to open only for shaders the others lack')
     p.add_argument('--base', nargs=2, action='append', default=[])
@@ -546,6 +549,10 @@ def main(argv):
     for path in a.iwd:
         with zipfile.ZipFile(path) as z:
             loose += [(n, z.read(n)) for n in z.namelist() if n.lower().endswith(SCRIPTS)]
+    if a.was and a.was != a.name:
+        new = Rename(a.was, a.name)
+        print(f'  renamed: {sum(map(new.zone, pcs))}')
+        loose = [(new.name(n.encode('latin1')).decode('latin1'), new.script(t)) for n, t in loose]
     b = Build(pcs, stock, tex, base, a.from_stock, stock[a.complete_from] if a.complete_from is not None else None,
               loose, SoundSource(a.encoder, a.audio_cache, a.iwd, a.game), a.name, a.shaders)
     tex.pack = ImagePack(Path(a.out).with_name(a.name + '.pak'))

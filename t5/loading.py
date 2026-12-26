@@ -98,13 +98,14 @@ def make(folder, name, stock, chosen=None):
 if __name__ == '__main__':
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument('folder', type=Path); p.add_argument('name'); p.add_argument('out', type=Path)
+    p.add_argument('--as', dest='new', help='the name of the converted map, when it is another')
     p.add_argument('--stock', type=Path, required=True); p.add_argument('--image', type=Path)
     a = p.parse_args(); chosen = None
     if a.image:
         chosen = picture(a.image.read_bytes()) if a.image.suffix.lower() == '.iwi' else Image.open(a.image).convert('RGB')
         if chosen is None: sys.exit(f'{a.image} cannot be read as a picture')
     movie, image, used = make(a.folder, a.name, a.stock, chosen)
-    (a.out/(a.name + '_load.bik')).write_bytes(movie); listed = a.out/'preview.dds'
+    (a.out/((a.new or a.name) + '_load.bik')).write_bytes(movie); listed = a.out/'preview.dds'
     if image: listed.write_bytes(preview(image))
     else: listed.unlink(missing_ok=True)       # of an earlier conversion
     print('> loading screen: ' + used + ('' if image else '. No picture for the map list. Add one with --preview'))

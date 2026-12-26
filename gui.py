@@ -86,7 +86,6 @@ class Bars:
             right = max(w - self.X - 2, 12); part = 4 + (right - 5) * percent / 100
             c.create_rectangle(4, 3, right, h - 4, fill='#e6e6e6', outline='#bcbcbc')
             if percent: c.create_rectangle(5, 4, part, h - 4, fill='#e57373' if item in self.failed else '#06b025', width=0)
-            c.create_text((4 + right) / 2, h / 2, text=f'{percent}%', font=('Segoe UI', 8), fill='black')
             if self.blocked(item): c.create_image(right + self.X / 2 + 1, h / 2, image=self.cross)
 
 
@@ -104,6 +103,7 @@ class Menu(ttk.Frame):
         self.status = ttk.Label(foot, text=''); self.status.pack(side='left')
         self.go = ttk.Button(foot, text='Convert', command=self.run_convert); self.go.pack(side='right')
         self.save_log = ttk.Button(foot, text='Save Failure Log', command=self.save_failures, state='disabled'); self.save_log.pack(side='right', padx=6)
+        self.switch = ttk.Button(foot, text='Change Game', command=app.choose); self.switch.pack(side='right')
         self.busy = ttk.Progressbar(foot, mode='indeterminate', length=160)
         self.setup = ttk.LabelFrame(self, text=' Prerequisite Setup '); self.setup.pack(fill='x', **pad)
         self.paths = {}; self.marks = {}
@@ -120,7 +120,6 @@ class Menu(ttk.Frame):
         foot = ttk.Frame(self.setup); foot.grid(row=len(self.game.folders), column=0, columnspan=4, sticky='ew', padx=8, pady=6)
         self.configured = tk.Label(foot, font=('Segoe UI', 9, 'bold')); self.configured.pack(side='left')
         self.prepare = ttk.Button(foot, text='Configure Tool', command=self.run_setup); self.prepare.pack(side='right')
-        self.switch = ttk.Button(foot, text='Change Game', command=app.choose); self.switch.pack(side='right', padx=6)
 
         box = ttk.LabelFrame(self, text=' Maps '); box.pack(fill='both', expand=True, **pad)
         bar = ttk.Frame(box); bar.pack(fill='x', padx=8, pady=6)
@@ -253,7 +252,7 @@ class Menu(ttk.Frame):
         if not found: messagebox.showinfo('PC2XB3', 'No map .ff file was found in those folders.\n\nInstall or unpack the PC map first, then choose its mod folder.'); return
         for f in found:
             if f not in self.maps.values():
-                title = self.tool.arena_title(f.parent, f.stem)
+                title = getattr(self.tool, 'own_title', lambda f: self.tool.arena_title(f.parent, f.stem))(f)
                 item = self.list.insert('', 'end', text=f.stem if title == f.stem else f'{title} ({f.stem})', values=('Standing By', ''))
                 self.maps[item] = f; self.problems[item] = self.tool.map_problems(f); self.rate(item); self.bars.set(item, 0)
                 self.print(f'{self.list.item(item, "text")}: ', self.sizes[item][0])
