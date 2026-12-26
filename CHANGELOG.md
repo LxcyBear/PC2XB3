@@ -16,6 +16,8 @@
 - Black Ops: a long loading movie is cut to 30 seconds, as the console only starts the map when it ends (Highschool of the Dead's runs almost four minutes)
 - Black Ops: the largest maps stream pictures of up to 512 instead of 1024, as little memory is left for them
 - Black Ops: the window is the same as World at War's, with progress bars, reasons and failure logs
+- The progress bars no longer show the percentage as text
+- Map descriptions end with `Converted Using PC2XB3`, without a name
 
 ## 0.1.0-beta.7
 
