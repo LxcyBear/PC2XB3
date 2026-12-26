@@ -15,7 +15,7 @@ from pathlib import Path
 
 if __name__ == '__main__': sys.modules['pc2xb3'] = sys.modules['__main__']      # blackops and updater import this file by name
 
-VERSION = '0.1.0-beta.6'
+VERSION = '0.1.0-beta.7'
 FROZEN = getattr(sys, 'frozen', False)      # the packaged release
 EXE = '.exe' if os.name == 'nt' else ''
 ROOT = Path(sys.executable if FROZEN else __file__).resolve().parent

@@ -180,6 +180,24 @@ class Maps(unittest.TestCase):
         self.assertFalse(self.m.embedded(image('$identitynormalmap', 256)))
         self.assertFalse(self.m.embedded(image('brick_c', 0)))
 
+    def build(self, named=(), stock=(), roles=None):
+        b = object.__new__(self.m.Build)
+        b.sources = [SimpleNamespace(by_key={k: None for k in named})]; b.g = {k: k for k in stock}
+        b.by = {}; b.sub = {}; b.absent = set(); b.roles = roles or {}; b.tex = SimpleNamespace(own=lambda n: False, index={})
+        return b
+
+    def test_a_model_that_was_never_shipped_is_the_empty_model(self):
+        b = self.build([(5, 'weapon_gone')], [(5, 'void')])
+        self.assertEqual(b.substitute((5, 'weapon_gone')), ((5, 'void'), 'stock')); self.assertEqual(b.absent, {(5, 'weapon_gone')})
+        self.assertEqual(b.substitute((5, 'not_named_by_the_map')), (None, 'missing'))
+
+    def test_a_missing_picture_is_replaced_by_its_use(self):
+        stock = [(9, n) for n in ('$gray', '$identitynormalmap', '$black')]
+        b = self.build(stock=stock, roles={'a_col': 2, 'a_nml': 5, 'a_spc': 8, 'odd': 11})
+        for name, stand_in in (('a_col', '$gray'), ('a_nml', '$identitynormalmap'), ('a_spc', '$black')):
+            self.assertEqual(b.substitute((9, name)), ((9, stand_in), 'stock')); self.assertEqual(b.sub[name], stand_in)
+        self.assertEqual(b.substitute((9, 'odd')), (None, 'missing'))
+
     def test_only_copied_reverb_is_removed(self):
         clean = lambda t: self.m.REVERB.sub(rb'//\g<0>', t)
         copied = b'\tsetAmbientRoomReverb ("outside","stoneroom", 1, 0.65);\r\n'; own = b'\tsetAmbientRoomReverb ("outside","cave", 1, 0.3);\r\n'
