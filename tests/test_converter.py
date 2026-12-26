@@ -475,6 +475,15 @@ class BlackOpsLoading(unittest.TestCase):
         self.assertEqual(self.m.shorten(movie(90)), movie(60))
         for n in (60, 10): self.assertEqual(self.m.shorten(movie(n)), movie(n))
 
+    def test_picture_with_a_shorter_name_then_a_screenshot(self):
+        colour = lambda: self.m.own_picture(self.d, 'zombie_x').resize((1, 1)).getpixel((0, 0))
+        self.assertIsNone(self.m.own_picture(self.d, 'zombie_x'))
+        (self.d/'screenshots').mkdir(); (self.d/'screenshots/shot0000.jpg').write_bytes(b'broken')
+        Image.new('RGB', (64, 64), (0, 0, 0)).save(self.d/'screenshots/shot0001.jpg'); self.assertEqual(colour(), (0, 0, 0))
+        (self.d/'images').mkdir(); iwi = struct.pack('<3s3B3H4x8I', b'IWi', 13, 1, 2, 8, 8, 1, *[48+256]*8)
+        (self.d/'images/preview_x.iwi').write_bytes(iwi + bytes((40, 80, 200, 255))*64); self.assertEqual(colour(), (200, 80, 40))
+        (self.d/'images/menu_zombie_x.iwi').write_bytes(iwi + bytes((0, 0, 255, 255))*64); self.assertEqual(colour(), (255, 0, 0))
+
     def test_movie_then_picture_then_stock(self):
         self.assertEqual(self.m.make(self.d, 'zombie_x', self.stock)[:2], (b'stock', None))
         colour = lambda image: image.resize((1, 1)).getpixel((0, 0))

@@ -11,6 +11,7 @@
 - Black Ops: large uncompressed pictures are made smaller too. Lost Offices needs 127 MB instead of 144
 - Black Ops: models, animations and pictures that nothing in a larger map uses are left out, to save memory
 - Black Ops: heavy models that a map places many times and that have no simpler version for far away get two (the seats and lamps of 3D Cinema)
+- Black Ops: a map's own picture is also found when its name leaves out `zombie_`, and a map without one gets the first of its author's screenshots
 - Black Ops: a long loading movie is cut to 30 seconds, as the console only starts the map when it ends (Highschool of the Dead's runs almost four minutes)
 - Black Ops: the largest maps stream pictures of up to 512 instead of 1024, as little memory is left for them
 - Black Ops: the window is the same as World at War's, with progress bars, reasons and failure logs

@@ -64,7 +64,8 @@ def picture(data):
 
 def own_picture(folder, name):
     """The author's picture of the map. Like the game, a later archive's files win over an earlier one's."""
-    wanted = [p + name.lower() for p in ('preview_', 'loadscreen_', 'menu_')]; found = {}
+    names = dict.fromkeys((name.lower(), name.lower().removeprefix('zombie_')))       # some leave zombie_ out
+    wanted = [p + n for n in names for p in ('preview_', 'loadscreen_', 'menu_')]; found = {}
     for archive in sorted(folder.glob('*.iwd')):
         with zipfile.ZipFile(archive) as z:
             for n in z.namelist():
@@ -72,7 +73,14 @@ def own_picture(folder, name):
                 if p.suffix == '.iwi' and p.stem in wanted: found[p.stem] = z.read(n)
     for p in folder.glob('images/*.iwi'):
         if p.stem.lower() in wanted: found[p.stem.lower()] = p.read_bytes()
-    return next((i for i in (picture(found[w]) for w in wanted if w in found) if i), None)
+    return next((i for i in (picture(found[w]) for w in wanted if w in found) if i), None) or screenshot(folder)
+
+
+def screenshot(folder):
+    """The first one the author took in the game, which it saves in a folder of the mod."""
+    for p in sorted(folder.glob('screenshots/*.jpg')):
+        try: return Image.open(p).convert('RGB')
+        except OSError: pass
 
 
 def preview(image):
