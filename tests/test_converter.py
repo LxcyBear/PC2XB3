@@ -484,6 +484,25 @@ class BlackOpsLoading(unittest.TestCase):
         (self.d/'images/preview_x.iwi').write_bytes(iwi + bytes((40, 80, 200, 255))*64); self.assertEqual(colour(), (200, 80, 40))
         (self.d/'images/menu_zombie_x.iwi').write_bytes(iwi + bytes((0, 0, 255, 255))*64); self.assertEqual(colour(), (255, 0, 0))
 
+    def test_picture_that_the_arena_names(self):
+        (self.d/'images').mkdir(); iwi = struct.pack('<3s3B3H4x8I', b'IWi', 13, 1, 2, 8, 8, 1, *[48+256]*8)
+        (self.d/'images/omega_preview.iwi').write_bytes(iwi + bytes((40, 80, 200, 255))*64); self.assertIsNone(self.m.own_picture(self.d, 'zombie_x'))
+        (self.d/'mod.arena').write_text('{\n\tmap\t"zombie_y"\n\tloadscreen\t"other"\n}\n{\n\tmap\t"zombie_x"\n\tloadscreen\t"Omega_preview"\n}\n')
+        self.assertEqual(self.m.own_picture(self.d, 'zombie_x').getpixel((0, 0)), (200, 80, 40))
+
+    def test_the_middle_of_a_movie_is_past_its_fade_in(self):
+        import av
+        class Frame:
+            def __init__(self, n): self.n = n
+            def to_image(self): return Image.new('RGB', (1, 1), (self.n, 0, 0))
+        class Video:
+            streams = SimpleNamespace(video=[SimpleNamespace(frames=0)])         # what av says of a Bink movie
+            def __enter__(self): return self
+            def __exit__(self, *_): pass
+            def decode(self, video): return map(Frame, range(100))
+        (self.d/'a.bik').write_bytes(self.head(frames=100))
+        with mock.patch.object(av, 'open', lambda _: Video()): self.assertEqual(self.m.frame(self.d/'a.bik').getpixel((0, 0)), (50, 0, 0))
+
     def test_movie_then_picture_then_stock(self):
         self.assertEqual(self.m.make(self.d, 'zombie_x', self.stock)[:2], (b'stock', None))
         colour = lambda image: image.resize((1, 1)).getpixel((0, 0))

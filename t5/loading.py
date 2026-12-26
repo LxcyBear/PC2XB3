@@ -6,7 +6,7 @@ The author's own movie is kept when it is no heavier than the game's. The consol
 becomes a still picture, as does the author's preview picture when there is no movie. The map only starts when the movie
 ends, so a long one is cut to the length of the game's own. A map with neither gets the stock movie.
 """
-import argparse, io, struct, sys, zipfile
+import argparse, io, re, struct, sys, zipfile
 from pathlib import Path
 from PIL import Image
 
@@ -41,9 +41,12 @@ def shorten(movie, seconds=SECONDS):
 def frame(path):
     """The picture in the middle of a movie, which is past any fade in. None when it cannot be read."""
     import av
+    with open(path, 'rb') as f: head = f.read(12)
+    if len(head) < 12: return None
+    middle = struct.unpack_from('<I', head, 8)[0] // 2       # av does not know how many frames a Bink movie has
     try:
         with av.open(str(path)) as video:
-            middle = video.streams.video[0].frames // 2; shown = None
+            shown = None
             for n, f in enumerate(video.decode(video=0)):
                 shown = f
                 if n >= middle: break
@@ -62,10 +65,17 @@ def picture(data):
     if fmt in (ARGB, XRGB): return Image.frombytes('RGBA', (w, h), pixels[:4*w*h], 'raw', 'BGRA').convert('RGB')
 
 
+def arena_pictures(folder, name):
+    """The picture that mod.arena names for the map, which can be called anything."""
+    blocks = [b for f in sorted(folder.glob('*.arena')) for b in re.findall(r'\{(.*?)\}', f.read_text('latin1'), re.S)]
+    fields = [{k.lower(): v.lower() for k, v in re.findall(r'^\s*"?(\w+)"?\s+"(.*?)"', b, re.M)} for b in blocks]
+    return [f['loadscreen'] for f in fields if f.get('map') == name.lower() and f.get('loadscreen')]
+
+
 def own_picture(folder, name):
     """The author's picture of the map. Like the game, a later archive's files win over an earlier one's."""
     names = dict.fromkeys((name.lower(), name.lower().removeprefix('zombie_')))       # some leave zombie_ out
-    wanted = [p + n for n in names for p in ('preview_', 'loadscreen_', 'menu_')]; found = {}
+    wanted = [p + n for n in names for p in ('preview_', 'loadscreen_', 'menu_')] + arena_pictures(folder, name); found = {}
     for archive in sorted(folder.glob('*.iwd')):
         with zipfile.ZipFile(archive) as z:
             for n in z.namelist():

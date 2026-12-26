@@ -3,7 +3,7 @@
 ## Unreleased
 
 - PC2XB3 starts by asking which game your maps are from: **World at War** or **Black Ops**. Each has its own menu, folders and settings, and **Change Game** goes back
-- Black Ops zombie maps can be converted, for CoD Xe's Black Ops module. A map's own sounds need the Xbox 360 SDK, as for World at War. Large maps fit by streaming their pictures and long sounds from disc. Perks and other things from the downloadable maps get their pictures from your own copy of Rezurrection, if you have it. A map's own versions of the game's scripts are kept, in its `scripts` folder, so its doors, perks and counters work. This is new: three maps have been played on a real console, the rest only in Xenia. Maps keep their own loading screen, as a still picture when the author's movie is too heavy for the console
+- Black Ops zombie maps can be converted, for CoD Xe's Black Ops module. A map's own sounds need the Xbox 360 SDK, as for World at War. Large maps fit by streaming their pictures and long sounds from disc. Perks and other things from the downloadable maps get their pictures from your own copy of Rezurrection, if you have it. A map's own versions of the game's scripts are kept, in its `scripts` folder, so its doors, perks and counters work. This is new: several maps have been played on a real console, the rest only in Xenia. Maps keep their own loading screen, as a still picture when the author's movie is too heavy for the console
 - `pc2xb3-cli bo1 setup`, `check`, `list` and `convert` do the same on the command line
 - Black Ops: a map whose file happened to have a block's length across the edge of the game's read buffer crashed while loading (3D Cinema). The file is now padded there, as the game expects
 - Black Ops: a map's own PC menus are left out instead of stopping the conversion (Büros der Toten, 3D Cinema)
@@ -12,6 +12,7 @@
 - Black Ops: models, animations and pictures that nothing in a larger map uses are left out, to save memory
 - Black Ops: heavy models that a map places many times and that have no simpler version for far away get two (the seats and lamps of 3D Cinema)
 - Black Ops: a map's own picture is also found when its name leaves out `zombie_`, and a map without one gets the first of its author's screenshots
+- Black Ops: a map's picture is also found under the name in its `mod.arena`, and a still picture from a movie comes from its middle. It was the first frame, which is often black (Blacksite Omega)
 - Black Ops: a long loading movie is cut to 30 seconds, as the console only starts the map when it ends (Highschool of the Dead's runs almost four minutes)
 - Black Ops: the largest maps stream pictures of up to 512 instead of 1024, as little memory is left for them
 - Black Ops: the window is the same as World at War's, with progress bars, reasons and failure logs
