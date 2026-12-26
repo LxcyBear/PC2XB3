@@ -76,6 +76,9 @@ def layers(name):
     if not m: return None
     return (m[1],m[3]),[(x[1],frozenset(x[2][::2]),bool(x[3])) for x in re.finditer(r'_([a-z])\dc\d((?:[dnsq]\d)*)(_sco)?',m[2])]
 
+# Built-in images that stand in for one that is missing, by what a material uses it for.
+NEUTRAL={2:'$gray',5:'$identitynormalmap',8:'$black'}
+
 class Build:
     def __init__(self,args):
         self.args=args; src=Path(args.map); self.name=src.stem
@@ -116,8 +119,8 @@ class Build:
         self.archives=sorted(folder.glob('*.iwd'))
         self.tex=TextureSource(args.main,Path('.cache/textures'),self.archives)
         self.audio=Audio(Path('.cache/audio').resolve(),sorted(args.main.glob('*.iwd'))+self.archives,args.xbox)
-        self.choice={}; self.why={}; self.missing=collections.defaultdict(set); self.modified=[]; self.sub={}; self.edits=[]; self.looseFiles=[]; self.found={}; self.need={}; self.swapped=set(); self.stateFix=0
-        self.enc=WorldEncoder([None],self.pc,lambda a:self.pick(a) is not None)
+        self.choice={}; self.why={}; self.missing=collections.defaultdict(set); self.modified=[]; self.sub={}; self.edits=[]; self.looseFiles=[]; self.found={}; self.need={}; self.swapped=set(); self.stateFix=0; self.roles=None; self.absent=set()
+        self.enc=WorldEncoder([None],self.pc,lambda a:self.pick(a) is not None and a.identity not in self.absent)
         # In a mod folder the PC game reads scripts from the archives before the fast files. Authors update
         # them there, so the fast file often holds only an old template.
         plain=lambda b: bytes(b).rstrip(b'\0').replace(b'\r\n',b'\n').strip()
@@ -438,6 +441,9 @@ class Build:
             like=next(a for a in self.g.values() if a.kind==6)
             self.sub[k[1]]='engine default, as on PC'
             return self.stub(Asset(like.zone,6,k[1],like.spans)),'default'
+        if k[0]==5 and (5,'void') in self.g and any(k in z.by_key for z in self.sources):
+            # A model the author's weapon names but never shipped. The PC draws its default, the empty model.
+            self.sub[k[1]]='void'; self.absent.add(k); return self.g[(5,'void')],'stock'
         if k[0]==33:
             r=self.loose(k[1])
             if r: return r,'converted'
@@ -445,7 +451,29 @@ class Build:
             # A specular and gloss image the author's linker made but never shipped. The PC draws its default:
             # no shine, which is black on the console as well.
             self.sub[k[1]]='$black'; return self.g[(9,'$black')],'stock'
+        if k[0]==9:
+            # Named by the author's materials, but in none of the map's or the game's files. The PC draws its default.
+            role=self.role(k[1])
+            if self.tex.own(k[1]) or k[1] in self.tex.index:      # only its picture is there: describe it like another of its kind
+                like=next((x for z in self.sources for x in z.by_key.values() if x.kind==9 and not x.external and not embedded(x) and x.header.data[0]==3 and x.header.data[11]==role),None)
+                if like:
+                    h=replace(like.header,refs=[Ref(32,text(k[1])) if x.at==32 else x for x in like.header.refs])
+                    a=self.custom(Asset(like.zone,9,k[1],[h,*(x.target for x in h.refs if isinstance(x.target,Span))],root=0))
+                    if a: self.sub[k[1]]='its picture from the archives'; return a,'converted'
+            q=NEUTRAL.get(role)
+            if q: self.sub[k[1]]=q; return self.g[(9,q)],'stock'
         return None,'missing'
+    def role(self,image):
+        '''How the author's materials use an image (2 colour, 5 normal, 8 specular ...), or None.'''
+        if self.roles is None:
+            self.roles={}
+            for z in self.sources:
+                for a in z.by_key.values():
+                    if a.kind!=6 or a.external: continue
+                    for t in (x.target for x in a.header.refs if isinstance(x.target,Span) and x.target.typ=='MaterialTextureDef'):
+                        for x in t.refs:
+                            if isinstance(x.target,Asset): self.roles.setdefault(x.target.identity[1],t.data[x.at//t.width*t.width+7])
+        return self.roles.get(image)
     def needs(self,a):
         """(technique slots, {texture hash}, {constant hash}) a console technique set reads from its material."""
         if a not in self.need:
@@ -489,10 +517,12 @@ class Build:
                 if r and r.header.data[4]==pc.header.data[4]: self.sub[k[1]]=n; self.swapped.add(k[1]); return r
         # Unlit, glowing and video surfaces. Add, multiply and replace are blend states of the material, so one
         # unlit technique serves them all. World geometry also needs it in the emissive passes.
-        m=re.fullmatch(r'(mc|wc)_(?:unlit|effect|threed)(?:_\w+)?',k[1])
+        m=re.fullmatch(r'(?:(mc|wc)_)?(?:unlit|effect|threed)(?:_\w+)?',k[1])      # no prefix: menus and scopes
         if pc and m:
-            for n in ('mc_unlit',) if m[1]=='mc' else ('wc_unlit',):
-                r=self.native((8,n)); h=r.header
+            for n in (f'{m[1]}_unlit' if m[1] else 'unlit',):
+                r=self.native((8,n))
+                if not r: continue
+                h=r.header
                 if h.data[4]!=pc.header.data[4]: continue
                 at={x.at:x.target for x in h.refs}
                 refs=[Ref(0,text(k[1])) if x.at==0 else x for x in h.refs]

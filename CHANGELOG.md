@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.0-beta.7
+
+- Maps that name a picture which is in none of their files convert. A plain picture stands in for it (#4)
+- Maps convert when a gun names a model that the author never included. The gun gets the game's empty model, as on the PC (#3)
+- Unlit surfaces of menus and scopes convert (#5)
+
 ## 0.1.0-beta.6
 
 - The map list shows a progress bar for each map, for the whole conversion
