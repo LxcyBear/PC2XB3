@@ -1,4 +1,4 @@
-# PC2XB3: World at War PC to Xbox 360 map converter
+# PC2XB3: World at War & Black Ops PC to Xbox 360 map converter
 
 Converts PC custom zombie maps for **Call of Duty: World at War** into Xbox 360 user maps that load through [CodXe](https://github.com/michaeloliverx/codxe).
 
