@@ -107,7 +107,7 @@ Open an issue with the map's name and download link, its `report.json`, whether 
 
 ## Map authors
 
-The maps belong to their authors. Ask before you publish a converted map, and credit the author. Converted maps keep the author's title and text, followed by `Converted Using PC2XB3 made by Lxcy`.
+The maps belong to their authors. Ask before you publish a converted map, and credit the author. Converted maps keep the author's title and text, followed by `Converted Using PC2XB3`.
 
 ## Licence
 

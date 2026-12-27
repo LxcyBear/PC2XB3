@@ -74,7 +74,6 @@ class Bars:
             right = max(w - self.X - 2, 12); part = 4 + (right - 5) * percent / 100
             c.create_rectangle(4, 3, right, h - 4, fill='#e6e6e6', outline='#bcbcbc')
             if percent: c.create_rectangle(5, 4, part, h - 4, fill='#e57373' if item in self.failed else '#06b025', width=0)
-            c.create_text((4 + right) / 2, h / 2, text=f'{percent}%', font=('Segoe UI', 8), fill='black')
             if self.blocked(item): c.create_image(right + self.X / 2 + 1, h / 2, image=self.cross)
 
 

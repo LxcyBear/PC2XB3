@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- The progress bars no longer show the percentage as text
+- Map descriptions end with `Converted Using PC2XB3`, without a name
+
 ## 0.1.0-beta.7
 
 - Maps that name a picture which is in none of their files convert. A plain picture stands in for it (#4)
